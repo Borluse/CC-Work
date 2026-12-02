@@ -20,6 +20,7 @@ import yaml
 
 import story
 import story_core
+import story_mcp
 
 
 class StoryTestCase(unittest.TestCase):
@@ -721,6 +722,49 @@ class IdleWatchdogTests(unittest.TestCase):
             proc.stdout.readline()
             time.sleep(0.3)
         self.assertIsNone(proc.poll(), "持续有消息时不应退出")
+
+
+class ResolveProjectTests(unittest.TestCase):
+    """project 解析：省略时的定位顺序、别名解析和报错内容。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.project = self.base / "项目"
+        (self.project / ".agent").mkdir(parents=True)
+
+    def resolve(self, roots, name=None, cwd=None):
+        """在指定 STORY_ROOTS 与工作目录下解析 project。"""
+        with mock.patch.dict(os.environ, {"STORY_ROOTS": json.dumps(roots)}), \
+                mock.patch.object(story_mcp.os, "getcwd", return_value=str(cwd or self.base)):
+            return story_mcp.resolve_project(name)
+
+    def test_alias_resolves_to_configured_path(self):
+        self.assertEqual(self.resolve({"cc": str(self.project)}, name="cc"), self.project)
+
+    def test_working_directory_wins_when_it_has_agent(self):
+        other = self.base / "另一个"
+        (other / ".agent").mkdir(parents=True)
+        self.assertEqual(self.resolve({"cc": str(other)}, cwd=self.project), self.project)
+
+    def test_single_alias_is_used_when_working_directory_has_no_agent(self):
+        self.assertEqual(self.resolve({"cc": str(self.project)}), self.project)
+
+    def test_error_lists_each_alias_with_its_path(self):
+        trunk = self.base / "trunk"
+        roots = {"cc": str(self.project), "trunk": str(trunk)}
+        with self.assertRaises(story_mcp.ToolError) as caught:
+            self.resolve(roots)
+        message = str(caught.exception)
+        self.assertIn("请用 project 指定项目根绝对路径", message)
+        self.assertIn(f"cc → {self.project}", message)
+        self.assertIn(f"trunk → {trunk}", message)
+
+    def test_project_schema_lists_aliases(self):
+        with mock.patch.dict(os.environ, {"STORY_ROOTS": json.dumps({"cc": str(self.project)})}):
+            description = story_mcp.project_schema()["description"]
+        self.assertIn(f"cc → {self.project}", description)
 
 
 if __name__ == "__main__":

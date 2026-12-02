@@ -32,19 +32,50 @@ IDLE_CHECK_SECONDS = 60
 INSTRUCTIONS = (
     ".agent 文档库服务。init 定位项目与 milestone，search 检索账本条目，find 检索正文，"
     "status 汇总进度，next-id 取号，set-status 改状态，milestone 管理里程碑。"
-    "所有工具接受可选 project（STORY_ROOTS 中的别名或项目根绝对路径），"
-    "省略时使用服务进程的工作目录。"
+    "所有工具接受 project：绝对路径或 STORY_ROOTS 中的别名。"
+    "省略时用服务进程的工作目录，该目录下没有 .agent 时用唯一的别名，"
+    "报错里会列出可用别名及其路径。"
 )
-
-# 每个工具统一的 project 参数说明。
-PROJECT_SCHEMA = {
-    "type": "string",
-    "description": "项目根：STORY_ROOTS 中的别名，或项目根的绝对路径；省略时用服务进程的工作目录",
-}
 
 
 class ToolError(Exception):
     """工具执行失败：文本原样回给模型，并把结果标记为 isError。"""
+
+
+def story_roots():
+    """读取 STORY_ROOTS 环境变量中的别名映射。
+
+    @return: {别名: 项目根路径}；未配置时为空映射。
+    """
+    raw = os.environ.get("STORY_ROOTS", "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ToolError(f"STORY_ROOTS 不是合法 JSON: {error}")
+    if not isinstance(data, dict) or not all(isinstance(value, str) for value in data.values()):
+        raise ToolError("STORY_ROOTS 必须是 别名 -> 项目根路径 的映射")
+    return data
+
+
+def project_schema():
+    """构造 project 参数说明，把可用别名及其路径直接写给调用方。
+
+    别名表在这里生成，调用方不必先试探一次才知道能传什么；
+    STORY_ROOTS 写错时照常启动，等真正调用工具时再由 story_roots 报错。
+
+    @return: JSON Schema 片段。
+    """
+    try:
+        roots = story_roots()
+    except ToolError:
+        roots = {}
+    description = "项目根：绝对路径，或 STORY_ROOTS 别名"
+    if roots:
+        description += "：" + "、".join(f"{name} → {path}" for name, path in sorted(roots.items()))
+    description += "。省略时用服务进程的工作目录，该目录下没有 .agent 时用唯一的别名"
+    return {"type": "string", "description": description}
 
 
 # 各工具的必填参数；缺失时在调用前直接报错，避免落到 argparse 的用法提示。
@@ -65,7 +96,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "slug": {"type": "string", "description": "主题短名称"},
             },
         },
@@ -76,7 +107,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "query": {"type": "string", "description": "检索词，空格分隔"},
                 "slug": {"type": "string", "description": "只检索该主题"},
                 "status": {"type": "string", "description": "只保留该状态的条目"},
@@ -91,7 +122,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "query": {"type": "string", "description": "检索词，空格分隔；大小写不敏感"},
                 "slug": {"type": "string", "description": "只检索 story 下的该主题"},
                 "milestone": {"type": "string", "description": "只检索路径中包含该 milestone 的文档"},
@@ -107,7 +138,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "kind": {"type": "string", "enum": ["formal", "quick", "all"], "description": "汇总范围，默认 formal"},
                 "slug": {"type": "string", "description": "只汇总该主题"},
                 "milestone": {"type": "string", "description": "只汇总该 milestone"},
@@ -120,7 +151,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "action": {"type": "string", "enum": ["create", "use"]},
                 "name": {"type": "string", "description": "milestone 名"},
                 "noSwitch": {"type": "boolean", "description": "create 时不切换 current"},
@@ -134,7 +165,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "slug": {"type": "string", "description": "主题短名称"},
                 "kind": {"type": "string", "enum": ["requirement", "bug"]},
                 "title": {"type": "string", "description": "条目标题"},
@@ -152,7 +183,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": PROJECT_SCHEMA,
+                "project": project_schema(),
                 "kind": {"type": "string", "enum": ["requirement", "bug", "quick"]},
                 "slug": {"type": "string", "description": "requirement、bug 必填"},
                 "id": {"type": "integer", "description": "requirement、bug 必填"},
@@ -172,39 +203,26 @@ TOOLS = [
 ]
 
 
-def story_roots():
-    """读取 STORY_ROOTS 环境变量中的别名映射。
-
-    @return: {别名: 项目根路径}；未配置时为空映射。
-    """
-    raw = os.environ.get("STORY_ROOTS", "").strip()
-    if not raw:
-        return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as error:
-        raise ToolError(f"STORY_ROOTS 不是合法 JSON: {error}")
-    if not isinstance(data, dict) or not all(isinstance(value, str) for value in data.values()):
-        raise ToolError("STORY_ROOTS 必须是 别名 -> 项目根路径 的映射")
-    return data
-
-
 def resolve_project(name):
     """把 project 参数解析成项目根目录。
+
+    省略 project 时先看服务进程的工作目录，再看 STORY_ROOTS 里唯一的别名；
+    多个项目并存时报错，由调用方显式选择。
 
     @param name: STORY_ROOTS 中的别名、项目根绝对路径，或 None。
     @return: 项目根 Path。
     """
     roots = story_roots()
-    if not name:
-        root = Path(os.getcwd())
-    elif name in roots:
-        root = Path(roots[name])
+    if name:
+        root = Path(roots[name]) if name in roots else Path(name)
     else:
-        root = Path(name)
+        root = Path(os.getcwd())
+        if not (root / ".agent").is_dir() and len(roots) == 1:
+            root = Path(next(iter(roots.values())))
     if not (root / ".agent").is_dir():
-        known = "、".join(sorted(roots)) or "（未配置）"
-        raise ToolError(f"{root} 下没有 .agent；已配置的别名：{known}")
+        aliases = "、".join(f"{alias} → {path}" for alias, path in sorted(roots.items()))
+        hint = f"别名：{aliases}" if aliases else "STORY_ROOTS 未配置别名"
+        raise ToolError(f"{root} 下没有 .agent；请用 project 指定项目根绝对路径（{hint}）")
     return root
 
 
