@@ -26,13 +26,13 @@
                 └── 需求N_标题_代码review.md
 ```
 
-- `.agent` 固定在当前工作目录根部，只使用当前工作区的 `.agent`。
+- 只使用当前工作区项目根下的 `.agent`，允许该目录链接到共享文档库。工作区以显式指定的项目根为准，不以 MCP 服务的启动目录为准。
 - `<slug>` 是正式主题的短名称，最多 5 个中文词，不带日期前缀；`quick` 是保留名称。
 - `index.yaml` 中的 `file`、`design_review`、`code_review` 使用相对于主题根 `<slug>` 的正斜杠路径。
 
 ## YAML
 
-`.agent` 下只有下面三类 YAML，字段集合、类型和状态枚举固定，不增加未定义字段；日期用 `YYYY-MM-DD`，空的可选字段不写入；编号只来自账本计数器，不扫描目录。`story.py` 写入时自动满足这些规则，读取时逐项校验。
+`.agent` 下只有下面三类 YAML，字段集合、类型和状态枚举固定，不增加未定义字段；日期用 `YYYY-MM-DD`，空的可选字段不写入；编号只来自账本计数器，不扫描目录。
 
 ### `.agent/milestones.yaml`
 
@@ -71,6 +71,7 @@ bugs:
     file: 切片1/bug/Bug1_入口未被正确加载.md
 ```
 
+- 正式需求和 Bug 的 `id` 为整数，`title`、`milestone` 为非空白字符串，`status` 属于相应状态枚举。`file` 和 Review 路径为字符串；`keywords` 是非空白字符串列表，`continues`、`continued_by` 是整数列表，`req` 是整数。`prior_status` 的元素必须属于对应状态枚举。
 - `requirement`、`bug`：已分配的最大需求点编号和 Bug 编号。
 - `continues`、`continued_by`：只引用需求点编号，脚本不维护，直接编辑。
 - `req`：Bug 关联的需求点编号，没有关联时省略。
@@ -103,7 +104,7 @@ items:
     status: 已完成
 ```
 
-每个条目只有 `title` 和 `status`；`status` 只能是 `待确认`、`已确认` 或 `已完成`，新建时默认 `已确认`。
+每个条目只有 `title` 和 `status`；`title` 为非空白字符串，`status` 只能是 `待确认`、`已确认` 或 `已完成`，新建时默认 `已确认`。
 
 ## Review 报告
 

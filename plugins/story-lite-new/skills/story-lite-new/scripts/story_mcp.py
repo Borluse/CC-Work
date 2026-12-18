@@ -179,7 +179,7 @@ TOOLS = [
     },
     {
         "name": "set-status",
-        "description": "更新条目状态、keywords 与 Review 路径；quick 还可用 create 新增条目。重复执行结果相同，失败可直接重试",
+        "description": "更新条目状态、keywords 与 Review 路径；直接赋值可重复执行。Quick 新增（create）或解除阻塞（restore）结果不确定时，先用 status 核对对应账本再决定是否重试。",
         "inputSchema": {
             "type": "object",
             "properties": {

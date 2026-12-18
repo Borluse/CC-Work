@@ -497,6 +497,47 @@ class LedgerValidationTests(StoryTestCase):
         self.write(".agent/story/quick/切片1/index.yaml", "items:\n  - title: 缺状态\n")
         self.fail("status", "--kind", "quick")
 
+    # 手改任意受约束的字段后，查询和仅改关键词的写入都应在规范化前失败。
+    def test_invalid_fields_block_status_and_keyword_updates(self):
+        path = self.path(self.ledger_path())
+        for field, value in (("title", "  "), ("milestone", ""), ("status", " "), ("status", "已验证"),
+                             ("file", 123), ("design_review", False), ("code_review", []),
+                             ("continues", ["abc"]), ("continued_by", [True]), ("keywords", [1]),
+                             ("keywords", [" "]), ("prior_status", ["修复中"])):
+            with self.subTest(field=field, value=value):
+                entry = {"id": 1, "title": "标题", "milestone": "切片1", "status": "已确认"}
+                entry[field] = value
+                self.ledger(yaml.safe_dump({"items": [entry]}, allow_unicode=True))
+                before = path.read_bytes()
+                self.assertIn(field, self.fail("status"))
+                error = self.fail("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "1",
+                                  "--keywords", "新关键词")
+                self.assertIn(field, error)
+                self.assertEqual(path.read_bytes(), before)
+
+    # Bug 使用自己的状态枚举，布尔值不能冒充需求编号。
+    def test_invalid_bug_fields_block_allocation(self):
+        self.setup_milestone()
+        for field, value in (("req", True), ("req", "1"), ("status", "设计中"), ("prior_status", ["实现中"])):
+            with self.subTest(field=field, value=value):
+                bug = {"id": 1, "title": "缺陷", "milestone": "切片1", "status": "已确认"}
+                bug[field] = value
+                before = self.ledger(yaml.safe_dump({"bug": 1, "bugs": [bug]}, allow_unicode=True), header="")
+                self.assertIn(field, self.fail("next-id", "主题A", "bug", "另一个缺陷"))
+                self.assertEqual(self.text(self.ledger_path()), before)
+
+    # 已损坏的 Quick 条目不能在追加任务时被静默改写。
+    def test_invalid_quick_fields_block_creation(self):
+        self.setup_milestone()
+        path = ".agent/story/quick/切片1/index.yaml"
+        for title, status in ((" ", "已确认"), ("任务", "实现中")):
+            with self.subTest(title=title, status=status):
+                self.write(path, yaml.safe_dump({"items": [{"title": title, "status": status}]}))
+                before = self.path(path).read_bytes()
+                self.fail("status", "--kind", "quick")
+                self.fail("set-status", "--kind", "quick", "--title", "新任务", "--create")
+                self.assertEqual(self.path(path).read_bytes(), before)
+
     def test_empty_ledger_file_is_a_valid_empty_ledger(self):
         self.setup_milestone()
         self.write(self.ledger_path(), "")
@@ -627,6 +668,58 @@ class FindTests(StoryTestCase):
         files = story_core.walk_md(str(self.path(".agent")))
         self.assertEqual([Path(item).name for item in files], ["keep.md"])
 
+    # 在临时目录内创建指向 target 的目录链接 link，退出时只移除链接本身。
+    @contextlib.contextmanager
+    def directory_link(self, link, target):
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                os.rmdir(link)
+            else:
+                link.unlink()
+
+    # 两个项目交替调用同一服务时，命中应使用相同的相对路径，并复用已读正文。
+    def test_shared_agent_uses_one_index_and_relative_paths(self):
+        self.write(".agent/library/a.md", "共享正文")
+        other = self.path("other")
+        other.mkdir()
+        with self.directory_link(other / ".agent", self.path(".agent")), \
+                mock.patch.object(story_core, "load_record", wraps=story_core.load_record) as load:
+            for project in (self.root, other, self.root):
+                result = story_mcp.run_tool("find", {"project": str(project), "query": "共享正文"})
+                self.assertIn("library/a.md 1", result)
+                self.assertIn("1: 共享正文", result)
+            self.assertEqual(load.call_count, 1)
+
+    # 时间和大小相同，只有目录链接的真实目标变化时也必须刷新。
+    def test_retargeted_directory_invalidates_equal_metadata(self):
+        link = self.path(".agent/library")
+        for target, content in (("first", "旧内容"), ("second", "新内容")):
+            self.write(target + "/a.md", content)
+            os.utime(self.path(target + "/a.md"), (1700000000, 1700000000))
+            with self.directory_link(link, self.path(target)):
+                result = self.ok("find", "内容")
+                self.assertIn("library/a.md 1", result)
+                self.assertIn(content, result)
+                self.assertEqual(result.count("内容"), 1)
+
+    # 刷新失败只提示跳过，不返回旧记录；下一次检索可以恢复。
+    def test_failed_refresh_excludes_old_text_and_recovers(self):
+        self.write(".agent/library/a.md", "旧内容")
+        self.assertIn("旧内容", self.ok("find", "内容"))
+        self.write(".agent/library/a.md", "刚写入的新内容")
+        with mock.patch.object(story_core, "load_record", return_value=None):
+            result = self.ok("find", "内容")
+            self.assertIn("无命中", result)
+            self.assertIn("跳过 1 个", result)
+            self.assertNotIn("旧内容", result)
+        self.assertIn("刚写入的新内容", self.ok("find", "内容"))
+
     @unittest.skipUnless(os.name == "nt", "目录联接只在 Windows 上创建")
     def test_junction_loop_does_not_recurse(self):
         self.write(".agent/library/a.md", "# 标题\n环绕飞行\n")
@@ -722,6 +815,28 @@ class IdleWatchdogTests(unittest.TestCase):
             proc.stdout.readline()
             time.sleep(0.3)
         self.assertIsNone(proc.poll(), "持续有消息时不应退出")
+
+
+# MCP 公开的重试说明必须区分直接赋值与会消费既有状态的操作。
+class RetryTests(StoryTestCase):
+    # 同一请求重复执行，普通赋值成功，重复创建和恢复均明确失败。
+    def test_set_status_retry_contract(self):
+        tools = story_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
+        description = next(tool["description"] for tool in tools if tool["name"] == "set-status")
+        for term in ("restore", "create", "核对"):
+            self.assertIn(term, description)
+
+        # 通过真实的参数转换和账本操作检查工具说明对应的行为。
+        self.setup_milestone()
+        self.ok("next-id", "主题A", "requirement", "标题")
+        args = {"project": str(self.root), "kind": "requirement", "slug": "主题A", "id": 1}
+        for _ in range(2):
+            story_mcp.run_tool("set-status", dict(args, status="阻塞"))
+        quick = {"project": str(self.root), "kind": "quick", "title": "任务", "create": True}
+        for request in (dict(args, restore=True), quick):
+            story_mcp.run_tool("set-status", request)
+            with self.assertRaises(story_mcp.ToolError):
+                story_mcp.run_tool("set-status", request)
 
 
 class ResolveProjectTests(unittest.TestCase):

@@ -223,17 +223,16 @@ def read_counter(path, source, key):
     return value
 
 
-def read_entries(path, source, key, order, list_fields):
-    """读取并校验条目数组，返回规范化后的条目。
-
-    读入时就拒绝损坏条目，避免后续命令以 traceback 退出，或把损坏内容写回账本。
-    每个条目必须有整数 id，以及字符串类型的 title、milestone、status。
+# 对三类账本先校验原始字段，再省略空的可选值，避免丢失必填字段。
+# 参数为账本路径、顶层映射、条目键、允许的字段顺序及状态枚举；返回规范化条目列表。
+def read_entries(path, source, key, order, statuses):
+    """读取并校验需求、Bug 或 Quick 条目，拒绝会使后续读写失败的值。
 
     @param path: 账本路径，用于错误信息。
     @param source: 账本顶层映射。
-    @param key: `items` 或 `bugs`。
-    @param order: 该类条目的字段顺序。
-    @param list_fields: 出现时必须是列表的可选字段。
+    @param key: 条目所在的列表键。
+    @param order: 该类条目的字段及写回顺序。
+    @param statuses: 该类条目允许的状态枚举。
     @return: 规范化后的条目列表。
     """
     raw = source.get(key)
@@ -246,14 +245,37 @@ def read_entries(path, source, key, order, list_fields):
         where = f"{path} 的 {key} 第 {position} 项"
         if not isinstance(item, dict):
             raise StoryError(f"{where} 必须是映射")
-        if type(item.get("id")) is not int:
+        # canonical 会过滤空白字符串，必须先确认必填字段能被保留。
+        if "id" in order and type(item.get("id")) is not int:
             raise StoryError(f"{where} 缺少整数 id")
         for field in ("title", "milestone", "status"):
-            if not isinstance(item.get(field), str):
-                raise StoryError(f"{where} 的 {field} 必须是字符串，收到 {item.get(field)!r}")
-        for field in list_fields:
-            if item.get(field) is not None and not isinstance(item[field], list):
+            if field not in order:
+                continue
+            value = item.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise StoryError(f"{where} 的 {field} 必须是字符串且不能全为空白，收到 {value!r}")
+        if item["status"] not in statuses:
+            raise StoryError(f"{where} 的 status 必须是 {' / '.join(statuses)} 之一，收到 {item['status']!r}")
+
+        # 只校验本类账本认识的字段；未知键仍按既有写回规则丢弃。
+        for field in order:
+            value = item.get(field)
+            if value is None:
+                continue
+            if field in ("file", "design_review", "code_review") and not isinstance(value, str):
+                raise StoryError(f"{where} 的 {field} 必须是字符串")
+            if field == "req" and type(value) is not int:
+                raise StoryError(f"{where} 的 req 必须是整数")
+            if field not in ("keywords", "continues", "continued_by", "prior_status"):
+                continue
+            if not isinstance(value, list):
                 raise StoryError(f"{where} 的 {field} 必须是列表")
+            if field in ("continues", "continued_by") and any(type(v) is not int for v in value):
+                raise StoryError(f"{where} 的 {field} 只能包含整数编号")
+            if field == "keywords" and any(not isinstance(v, str) or not v.strip() for v in value):
+                raise StoryError(f"{where} 的 keywords 只能包含非空白字符串")
+            if field == "prior_status" and any(v not in statuses for v in value):
+                raise StoryError(f"{where} 的 prior_status 包含无效状态")
         entries.append(canonical(item, order))
     return entries
 
@@ -312,9 +334,8 @@ def load_ledger(root, slug):
     ledger = {
         "requirement": read_counter(path, source, "requirement"),
         "bug": read_counter(path, source, "bug"),
-        "items": read_entries(
-            path, source, "items", ITEM_KEY_ORDER, ("keywords", "continues", "continued_by", "prior_status")),
-        "bugs": read_entries(path, source, "bugs", BUG_KEY_ORDER, ("prior_status",)),
+        "items": read_entries(path, source, "items", ITEM_KEY_ORDER, REQUIREMENT_STATUSES),
+        "bugs": read_entries(path, source, "bugs", BUG_KEY_ORDER, BUG_STATUSES),
     }
     check_ids(path, "requirement", ledger["requirement"], ledger["items"])
     check_ids(path, "bug", ledger["bug"], ledger["bugs"])
@@ -384,25 +405,17 @@ def save_milestones(root, current, milestones):
     })
 
 
+# 读取指定工作目录和 milestone 的 Quick 账本，返回账本路径及校验后的条目。
 def load_quick(root, milestone):
-    """读取某个 milestone 的 Quick 账本，校验 title 与 status 为字符串。
+    """读取某个 milestone 的 Quick 账本，校验标题和 Quick 状态。
 
     @param root: 工作目录。
     @param milestone: milestone 名。
     @return: (账本路径, 条目列表)；条目只含 title 与 status。
     """
     path = quick_file(root, milestone)
-    raw = (read_mapping(path) or {}).get("items")
-    if raw is None:
-        return path, []
-    if not isinstance(raw, list):
-        raise StoryError(f"{path} 的 items 必须是列表")
-    items = []
-    for position, item in enumerate(raw, 1):
-        if not isinstance(item, dict) or not all(isinstance(item.get(f), str) for f in ("title", "status")):
-            raise StoryError(f"{path} 的 items 第 {position} 项必须是含字符串 title 与 status 的映射")
-        items.append(canonical(item, ["title", "status"]))
-    return path, items
+    source = read_mapping(path) or {}
+    return path, read_entries(path, source, "items", ("title", "status"), QUICK_STATUSES)
 
 
 def list_slugs(root):
@@ -612,7 +625,7 @@ class DocRecord:
 
 class DocIndex:
     """一个 `.agent` 的正文索引；files 的键是逻辑路径，使输出不依赖链接目标。"""
-
+    # 共享索引以真实根为基准，根下仍保留外链的逻辑目录名。
     def __init__(self, agent):
         self.agent = agent
         self.files = {}
@@ -630,7 +643,8 @@ def walk_md(agent):
     """
     found = []
     seen = set()
-    for dirpath, dirnames, filenames in os.walk(agent):
+    # 外链目录也可能是文档来源；进入后按真实路径剪掉回指和重复访问。
+    for dirpath, dirnames, filenames in os.walk(agent, followlinks=True):
         real = os.path.realpath(dirpath)
         if real in seen:
             dirnames[:] = []
@@ -670,38 +684,43 @@ def ensure_index(agent):
     key = os.path.realpath(agent)
     index = _INDEX_CACHE.get(key)
     if index is None:
-        index = DocIndex(agent)
+        index = DocIndex(Path(key))
         _INDEX_CACHE[key] = index
-    current = set(walk_md(agent))
+    # 不同工作区可共用真实根。遍历和计算相对路径必须始终使用同一基准。
+    current = {}
+    real_dirs = {}
     index.skipped = 0
-    for path in current:
+    for path in walk_md(index.agent):
         try:
             info = os.lstat(path)
         except OSError:
             index.skipped += 1
             continue
-        # 只有文件本身是符号链接时才需要解析目标，否则逻辑路径就是真实路径，
-        # 省掉每个文件一次 realpath。目录级链接的影响体现在缓存键上。
-        linked = stat.S_ISLNK(info.st_mode)
-        if linked:
+        # 普通文件也可能位于目录联接下。每个父目录只解析一次，文件链接单独解析。
+        if stat.S_ISLNK(info.st_mode):
             try:
                 info = os.stat(path)
             except OSError:
                 index.skipped += 1
                 continue
-        real = os.path.realpath(path) if linked else path
+            real = os.path.realpath(path)
+        else:
+            parent, name = os.path.split(path)
+            if parent not in real_dirs:
+                real_dirs[parent] = os.path.realpath(parent)
+            real = os.path.join(real_dirs[parent], name)
         record = index.files.get(path)
         if (record and record.mtime_ns == info.st_mtime_ns and record.size == info.st_size
                 and record.real == real):
+            current[path] = record
             continue
         fresh = load_record(path, info, real)
         if fresh is None:
             index.skipped += 1
             continue
-        index.files[path] = fresh
-    for path in list(index.files):
-        if path not in current:
-            del index.files[path]
+        current[path] = fresh
+    # 只发布本轮确认有效的记录，不把删除或刷新失败的旧内容作为命中返回。
+    index.files = current
     return index
 
 
