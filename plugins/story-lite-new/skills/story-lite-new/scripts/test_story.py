@@ -498,9 +498,10 @@ class LedgerValidationTests(StoryTestCase):
         self.fail("status", "--kind", "quick")
 
     # 手改任意受约束的字段后，查询和仅改关键词的写入都应在规范化前失败。
+    # 状态枚举外的值是例外：读取降级告警，写命令仍拒绝。
     def test_invalid_fields_block_status_and_keyword_updates(self):
         path = self.path(self.ledger_path())
-        for field, value in (("title", "  "), ("milestone", ""), ("status", " "), ("status", "已验证"),
+        for field, value in (("title", "  "), ("milestone", ""), ("status", " "),
                              ("file", 123), ("design_review", False), ("code_review", []),
                              ("continues", ["abc"]), ("continued_by", [True]), ("keywords", [1]),
                              ("keywords", [" "]), ("prior_status", ["修复中"])):
@@ -515,6 +516,22 @@ class LedgerValidationTests(StoryTestCase):
                 self.assertIn(field, error)
                 self.assertEqual(path.read_bytes(), before)
 
+    # 状态值枚举外时读取降级：原值仍展示，末尾告警；写命令仍拒绝不改文件。
+    def test_status_outside_enum_degrades_reads_but_blocks_writes(self):
+        self.setup_milestone()
+        entry = {"id": 1, "title": "旧写法", "milestone": "切片1", "status": "Review 中"}
+        self.ledger(yaml.safe_dump({"items": [entry]}, allow_unicode=True))
+        before = self.path(self.ledger_path()).read_bytes()
+        for argv in (("status",), ("search", "旧写法"), ("init", "主题A")):
+            out = self.ok(*argv)
+            self.assertIn("Review 中", out)
+            self.assertIn("! ", out)
+            self.assertIn("不在枚举内", out)
+        error = self.fail("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "1",
+                          "--status", "已Review")
+        self.assertIn("status", error)
+        self.assertEqual(self.path(self.ledger_path()).read_bytes(), before)
+
     # Bug 使用自己的状态枚举，布尔值不能冒充需求编号。
     def test_invalid_bug_fields_block_allocation(self):
         self.setup_milestone()
@@ -526,17 +543,27 @@ class LedgerValidationTests(StoryTestCase):
                 self.assertIn(field, self.fail("next-id", "主题A", "bug", "另一个缺陷"))
                 self.assertEqual(self.text(self.ledger_path()), before)
 
-    # 已损坏的 Quick 条目不能在追加任务时被静默改写。
+    # 已损坏的 Quick 条目不能在追加任务时被静默改写；正文空白仍拒绝读取。
     def test_invalid_quick_fields_block_creation(self):
         self.setup_milestone()
         path = ".agent/story/quick/切片1/index.yaml"
-        for title, status in ((" ", "已确认"), ("任务", "实现中")):
-            with self.subTest(title=title, status=status):
-                self.write(path, yaml.safe_dump({"items": [{"title": title, "status": status}]}))
-                before = self.path(path).read_bytes()
-                self.fail("status", "--kind", "quick")
-                self.fail("set-status", "--kind", "quick", "--title", "新任务", "--create")
-                self.assertEqual(self.path(path).read_bytes(), before)
+        self.write(path, yaml.safe_dump({"items": [{"title": " ", "status": "已确认"}]}))
+        before = self.path(path).read_bytes()
+        self.fail("status", "--kind", "quick")
+        self.fail("set-status", "--kind", "quick", "--title", "新任务", "--create")
+        self.assertEqual(self.path(path).read_bytes(), before)
+
+    # Quick 状态枚举外同样只降级读取，追加任务仍被拒绝。
+    def test_quick_status_outside_enum_degrades_read_but_blocks_creation(self):
+        self.setup_milestone()
+        path = ".agent/story/quick/切片1/index.yaml"
+        self.write(path, yaml.safe_dump({"items": [{"title": "任务", "status": "实现中"}]}))
+        before = self.path(path).read_bytes()
+        out = self.ok("status", "--kind", "quick")
+        self.assertIn("任务", out)
+        self.assertIn("不在枚举内", out)
+        self.fail("set-status", "--kind", "quick", "--title", "新任务", "--create")
+        self.assertEqual(self.path(path).read_bytes(), before)
 
     def test_empty_ledger_file_is_a_valid_empty_ledger(self):
         self.setup_milestone()

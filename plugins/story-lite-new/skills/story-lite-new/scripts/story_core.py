@@ -224,15 +224,19 @@ def read_counter(path, source, key):
 
 
 # 对三类账本先校验原始字段，再省略空的可选值，避免丢失必填字段。
-# 参数为账本路径、顶层映射、条目键、允许的字段顺序及状态枚举；返回规范化条目列表。
-def read_entries(path, source, key, order, statuses):
+# 参数为账本路径、顶层映射、条目键、允许的字段顺序、状态枚举及降级警告列表；返回规范化条目列表。
+def read_entries(path, source, key, order, statuses, warnings=None):
     """读取并校验需求、Bug 或 Quick 条目，拒绝会使后续读写失败的值。
+
+    状态值不在枚举内时，传入 warnings 就降级为警告并保留原值（读取命令用），
+    不传则报错（写命令用，避免把脏值写回）。
 
     @param path: 账本路径，用于错误信息。
     @param source: 账本顶层映射。
     @param key: 条目所在的列表键。
     @param order: 该类条目的字段及写回顺序。
     @param statuses: 该类条目允许的状态枚举。
+    @param warnings: 收集降级警告的列表；None 表示遇到枚举外状态即报错。
     @return: 规范化后的条目列表。
     """
     raw = source.get(key)
@@ -255,7 +259,10 @@ def read_entries(path, source, key, order, statuses):
             if not isinstance(value, str) or not value.strip():
                 raise StoryError(f"{where} 的 {field} 必须是字符串且不能全为空白，收到 {value!r}")
         if item["status"] not in statuses:
-            raise StoryError(f"{where} 的 status 必须是 {' / '.join(statuses)} 之一，收到 {item['status']!r}")
+            label = f"id={item['id']}" if "id" in order else f"第 {position} 项"
+            if warnings is None:
+                raise StoryError(f"{where} 的 status 必须是 {' / '.join(statuses)} 之一，收到 {item['status']!r}")
+            warnings.append(f"{path} 的 {key} {label} 的 status 不在枚举内，收到 {item['status']!r}")
 
         # 只校验本类账本认识的字段；未知键仍按既有写回规则丢弃。
         for field in order:
@@ -318,13 +325,15 @@ def quick_file(root, milestone):
     return root / STORY_DIR / QUICK_DIR / milestone / "index.yaml"
 
 
-def load_ledger(root, slug):
+def load_ledger(root, slug, warnings=None):
     """读取一个正式主题的 index.yaml，校验并规范化。
 
     计数器只取账本里的值，不扫描目录推断，避免与无条目的历史文档冲突。
+    传入 warnings 时状态枚举外的条目降级为警告，不传则报错。
 
     @param root: 工作目录。
     @param slug: 主题短名称。
+    @param warnings: 收集降级警告的列表；None 表示严格校验。
     @return: (账本路径, 账本文件是否存在, 规范化后的账本)。
     """
     path = ledger_file(root, slug)
@@ -334,8 +343,8 @@ def load_ledger(root, slug):
     ledger = {
         "requirement": read_counter(path, source, "requirement"),
         "bug": read_counter(path, source, "bug"),
-        "items": read_entries(path, source, "items", ITEM_KEY_ORDER, REQUIREMENT_STATUSES),
-        "bugs": read_entries(path, source, "bugs", BUG_KEY_ORDER, BUG_STATUSES),
+        "items": read_entries(path, source, "items", ITEM_KEY_ORDER, REQUIREMENT_STATUSES, warnings),
+        "bugs": read_entries(path, source, "bugs", BUG_KEY_ORDER, BUG_STATUSES, warnings),
     }
     check_ids(path, "requirement", ledger["requirement"], ledger["items"])
     check_ids(path, "bug", ledger["bug"], ledger["bugs"])
@@ -406,16 +415,19 @@ def save_milestones(root, current, milestones):
 
 
 # 读取指定工作目录和 milestone 的 Quick 账本，返回账本路径及校验后的条目。
-def load_quick(root, milestone):
+def load_quick(root, milestone, warnings=None):
     """读取某个 milestone 的 Quick 账本，校验标题和 Quick 状态。
+
+    传入 warnings 时状态枚举外的条目降级为警告，不传则报错。
 
     @param root: 工作目录。
     @param milestone: milestone 名。
+    @param warnings: 收集降级警告的列表；None 表示严格校验。
     @return: (账本路径, 条目列表)；条目只含 title 与 status。
     """
     path = quick_file(root, milestone)
     source = read_mapping(path) or {}
-    return path, read_entries(path, source, "items", ("title", "status"), QUICK_STATUSES)
+    return path, read_entries(path, source, "items", ("title", "status"), QUICK_STATUSES, warnings)
 
 
 def list_slugs(root):
@@ -787,16 +799,18 @@ def cmd_init(root, args):
     agent_exists = (root / ".agent").is_dir()
     ms_exists, current, milestones = load_milestones(root)
     slugs = list_slugs(root)
+    # 读取命令对枚举外的状态降级：原值照常展示，警告统一在末尾输出。
+    status_warnings = []
     print(f"cwd {root.as_posix()}")
     print(f"agent {'yes' if agent_exists else 'no'}")
     print(f"current {current or '-'}")
     print("milestones " + (" ".join(f"{name}({created or '-'})" for name, created in milestones.items()) or "-"))
     print("topics " + (" ".join(slugs) or "-"))
     if current:
-        _, quick = load_quick(root, current)
+        _, quick = load_quick(root, current, status_warnings)
         print(f"quick {current}: " + (", ".join(item["title"] for item in quick) or "-"))
 
-    warnings = []
+    warnings = list(status_warnings)
     if not agent_exists:
         warnings.append("工作目录下没有 .agent，先创建它再继续")
     elif not ms_exists:
@@ -809,7 +823,7 @@ def cmd_init(root, args):
         if slug not in slugs:
             warnings.append(f"没有正式主题 {slug}；现有主题：{' '.join(slugs) or '（无）'}")
         else:
-            path, _, ledger = load_ledger(root, slug)
+            path, _, ledger = load_ledger(root, slug, warnings)
             base = f"{STORY_DIR}/{slug}"
             target = f"{base}/{current}" if current else "-"
             print(f"topic {slug} root={base} ledger={base}/index.yaml dir={target}")
@@ -834,8 +848,9 @@ def cmd_search(root, args):
         raise StoryError("--limit 必须是正整数")
     slugs = [check_slug(args.slug)] if args.slug else list_slugs(root)
     hits = []
+    status_warnings = []
     for slug in slugs:
-        _, exists, ledger = load_ledger(root, slug)
+        _, exists, ledger = load_ledger(root, slug, status_warnings)
         if not exists:
             continue
         for is_bug, entries in ((False, ledger["items"]), (True, ledger["bugs"])):
@@ -849,6 +864,8 @@ def cmd_search(root, args):
     hits.sort(key=lambda hit: (-hit[0], hit[1], hit[2], hit[3]["id"]))
     if not hits:
         print("无命中")
+        for warning in status_warnings:
+            print(f"! {warning}")
         return
     for _, slug, is_bug, item in hits[:args.limit]:
         label = f"{slug}/bug{item['id']}" if is_bug else f"{slug}/{item['id']}"
@@ -856,6 +873,8 @@ def cmd_search(root, args):
               f"[{item.get('status', '')}·{item.get('milestone', '')}] {item.get('file', '-')}")
     if len(hits) > args.limit:
         print(f"! 共 {len(hits)} 条命中，仅显示前 {args.limit} 条")
+    for warning in status_warnings:
+        print(f"! {warning}")
 
 
 def cmd_find(root, args):
@@ -900,12 +919,16 @@ def cmd_find(root, args):
 
 
 def cmd_status(root, args):
-    """按状态分组汇总账本，回答「做到哪了、有哪些阻塞」，避免逐份翻文档。"""
+    """按状态分组汇总账本，回答「做到哪了、有哪些阻塞」，避免逐份翻文档。
+
+    枚举外的状态不报错：按原值单独分组展示，并在末尾告警。
+    """
     rows = []  # (状态, 标签, 标题, 进入前栈)
+    status_warnings = []
     if args.kind != "quick":
         slugs = [check_slug(args.slug)] if args.slug else list_slugs(root)
         for slug in slugs:
-            _, exists, ledger = load_ledger(root, slug)
+            _, exists, ledger = load_ledger(root, slug, status_warnings)
             if not exists:
                 continue
             for item in ledger["items"]:
@@ -921,10 +944,12 @@ def cmd_status(root, args):
         milestone = args.milestone or current
         if not milestone:
             raise StoryError("无法汇总 Quick：milestones.yaml 里没有 current milestone")
-        _, quick = load_quick(root, milestone)
+        _, quick = load_quick(root, milestone, status_warnings)
         rows.extend((item.get("status", ""), "quick", item["title"], None) for item in quick)
     if not rows:
         print("无条目")
+        for warning in status_warnings:
+            print(f"! {warning}")
         return
     groups = {}
     for status, label, title, stack in rows:
@@ -933,6 +958,8 @@ def cmd_status(root, args):
         print(f"{status} {len(entries)}")
         for label, title, stack in entries:
             print(f"  {label} {title}{stack_note(stack)}")
+    for warning in status_warnings:
+        print(f"! {warning}")
 
 
 def cmd_milestone(root, args):

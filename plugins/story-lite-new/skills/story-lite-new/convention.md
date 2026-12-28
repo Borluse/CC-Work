@@ -70,7 +70,7 @@ bugs:
     file: 切片1/bug/Bug1_入口未被正确加载.md
 ```
 
-- `requirement`、`bug` 分别记录已分配的最大需求点编号和 Bug 编号。两类条目的 `id` 为整数，`title`、`milestone` 为非空白字符串，`status` 使用各自的枚举。
+- `requirement`、`bug` 分别记录已分配的最大需求点编号和 Bug 编号。两类条目的 `id` 为整数，`title`、`milestone` 为非空白字符串，`status` 使用各自的枚举。枚举外的 `status` 不阻塞读取：`init`、`search`、`status` 保留原值展示并在末尾告警，写命令仍拒绝。
 - `file`、`design_review`、`code_review` 为相对于主题根 `<slug>` 的路径字符串，使用正斜杠。
 - `continues`、`continued_by` 是需求点编号的整数列表，直接编辑，脚本不维护。Bug 的 `req` 为关联需求点的整数编号，无关联时省略。
 - `keywords` 仅用于正式需求，是非空白字符串列表。设计完成后从设计文档提取 3–8 个最可能用于检索的短词或短语，保留模块、类和 Skill 原名，不写整句或「需求」「设计」「实现」等泛词。设计实质变化时重新提取并向用户展示差异。
