@@ -65,7 +65,7 @@ bugs:
     file: 切片1/bug/Bug1_冲锋中断后残留滑步.md
 ```
 
-- `requirement`、`bug` 分别记录已分配的最大需求点编号和 Bug 编号。两类条目的 `id` 为整数，`title`、`milestone` 为非空白字符串，`status` 使用统一状态枚举。枚举外的 `status` 不阻塞读取：`init`、`search`、`status` 保留原值展示并在末尾告警，写命令仍拒绝。
+- `requirement`、`bug` 分别记录已分配的最大需求点编号和 Bug 编号。两类条目的 `id` 为整数，`title`、`milestone` 为非空白字符串，`status` 使用统一状态枚举。已有条目的枚举外 `status` 不阻塞读写：读取与写入均保留未修改条目的原值并在末尾告警，但新增或本次变更的 `--status` 仍必须属于统一状态枚举。
 - `file`、`design_review`、`code_review` 为相对于主题根 `<slug>` 的路径字符串，使用正斜杠。
 - `continues`、`continued_by` 是需求点编号的整数列表，直接编辑，脚本不维护。Bug 的 `req` 为关联需求点的整数编号，无关联时省略。
 - `keywords` 仅用于正式需求，是非空白字符串列表。设计落盘后从文档提取 3–8 个最可能用于检索的短词或短语，优先包含技术机制词与模块、类、Skill 原名，不写整句或「需求」「设计」「实现」等泛词。方案实质变化时重新提取并向用户展示差异。

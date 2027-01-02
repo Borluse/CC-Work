@@ -507,31 +507,56 @@ class LedgerValidationTests(StoryRsiTestCase):
                 self.assertIn(field, error)
                 self.assertEqual(path.read_bytes(), before)
 
-    # 旧版故事账本中的过程状态（如 设计中、已Review）和 prior_status 在只读命令下优雅告警，写命令拒绝非法状态。
-    def test_legacy_status_and_prior_status_degrade_reads_but_block_writes(self):
+    # 旧版故事账本中的过程状态（如 设计中、已Review）和 prior_status 不阻塞读写：
+    # 未触碰的历史条目保留原状并告警；更新目标条目时校验新状态并清理其未定义字段。
+    def test_legacy_status_and_prior_status_compatible_with_reads_and_writes(self):
         self.setup_milestone()
         entry = {"id": 1, "title": "旧账本", "milestone": "切片1", "status": "设计中", "prior_status": ["待设计"]}
         self.ledger(yaml.safe_dump({"items": [entry]}, allow_unicode=True))
-        before = self.path(self.ledger_path()).read_bytes()
         for argv in (("status",), ("search", "旧账本"), ("init", "主题A")):
             out = self.ok(*argv)
             self.assertIn("设计中", out)
             self.assertIn("不在枚举内", out)
             self.assertIn("未定义字段 prior_status", out)
-        error = self.fail("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "1",
-                          "--status", "已完成")
-        self.assertIn("status", error)
-        self.assertEqual(self.path(self.ledger_path()).read_bytes(), before)
+        # 追加新需求不阻断，且保留未触碰旧条目的状态与 prior_status。
+        out = self.ok("next-id", "主题A", "requirement", "新需求")
+        self.assertIn("requirement 2 主题A 进行中", out)
+        self.assertIn("不在枚举内", out)
+        items = self.doc(self.ledger_path())["items"]
+        self.assertEqual(items[0]["status"], "设计中")
+        self.assertEqual(items[0]["prior_status"], ["待设计"])
+        self.assertEqual(items[1]["status"], "进行中")
+        # 更新新条目也不破坏旧条目，但目标新状态仍受枚举校验。
+        self.fail("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "2", "--status", "已Review")
+        self.ok("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "2", "--status", "已完成")
+        self.assertEqual(self.doc(self.ledger_path())["items"][0]["prior_status"], ["待设计"])
+        # 显式更新旧条目本身时，置为合法状态并丢弃其未定义字段 prior_status。
+        self.ok("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "1", "--status", "已完成")
+        updated = self.doc(self.ledger_path())["items"][0]
+        self.assertEqual(updated["status"], "已完成")
+        self.assertNotIn("prior_status", updated)
 
     def test_invalid_bug_fields_block_allocation(self):
         self.setup_milestone()
-        for field, value in (("req", True), ("req", "1"), ("status", "已验证")):
+        for field, value in (("req", True), ("req", "1")):
             with self.subTest(field=field, value=value):
                 bug = {"id": 1, "title": "缺陷", "milestone": "切片1", "status": "进行中"}
                 bug[field] = value
                 before = self.ledger(yaml.safe_dump({"bug": 1, "bugs": [bug]}, allow_unicode=True), header="")
                 self.assertIn(field, self.fail("next-id", "主题A", "bug", "另一个缺陷"))
                 self.assertEqual(self.text(self.ledger_path()), before)
+
+    def test_legacy_bug_status_does_not_block_new_bug_allocation(self):
+        self.setup_milestone()
+        bug = {"id": 1, "title": "旧缺陷", "milestone": "切片1", "status": "已修复"}
+        self.ledger(yaml.safe_dump({"bug": 1, "bugs": [bug]}, allow_unicode=True), header="")
+        out = self.ok("next-id", "主题A", "bug", "新缺陷")
+        self.assertIn("bug 2 主题A 进行中", out)
+        self.assertIn("不在枚举内", out)
+        bugs = self.doc(self.ledger_path())["bugs"]
+        self.assertEqual(bugs[0]["status"], "已修复")
+        self.assertEqual(bugs[1]["status"], "进行中")
+        self.fail("next-id", "主题A", "bug", "非法状态", "--status", "已修复")
 
     def test_unknown_keys_warn_on_read(self):
         self.setup_milestone()
@@ -550,16 +575,21 @@ class LedgerValidationTests(StoryRsiTestCase):
         self.fail("set-status", "--kind", "quick", "--title", "新任务", "--create")
         self.assertEqual(self.path(path).read_bytes(), before)
 
-    def test_quick_status_outside_enum_degrades_read_but_blocks_creation(self):
+    def test_quick_legacy_status_compatible_with_reads_and_creation(self):
         self.setup_milestone()
         path = ".agent/story/quick/切片1/index.yaml"
         self.write(path, yaml.safe_dump({"items": [{"title": "任务", "status": "待确认"}]}))
-        before = self.path(path).read_bytes()
         out = self.ok("status", "--kind", "quick")
         self.assertIn("任务", out)
         self.assertIn("不在枚举内", out)
-        self.fail("set-status", "--kind", "quick", "--title", "新任务", "--create")
-        self.assertEqual(self.path(path).read_bytes(), before)
+        created = self.ok("set-status", "--kind", "quick", "--title", "新任务", "--create")
+        self.assertIn("quick 新任务 进行中", created)
+        self.assertIn("不在枚举内", created)
+        self.assertEqual(self.doc(path)["items"], [
+            {"title": "任务", "status": "待确认"},
+            {"title": "新任务", "status": "进行中"},
+        ])
+        self.fail("set-status", "--kind", "quick", "--title", "非法任务", "--create", "--status", "待确认")
 
     def test_empty_ledger_file_is_a_valid_empty_ledger(self):
         self.setup_milestone()

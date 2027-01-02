@@ -166,9 +166,9 @@ def check_slug(value):
     return slug
 
 
-# 按固定键序重建条目并省略空值，落实「空的可选字段不写入」且丢弃未定义字段。
-# 参数 entry 为原始条目映射，order 为允许的字段顺序；返回规范化条目映射。
-def canonical(entry, order):
+# 按固定键序重建条目并省略空值；keep_unknown 为假时丢弃未定义字段，为真时按原序保留未触碰条目的未知字段。
+# 参数 entry 为原始条目映射，order 为允许的字段顺序，keep_unknown 控制是否保留未定义字段；返回规范化条目映射。
+def canonical(entry, order, keep_unknown=False):
     out = {}
     source = entry if isinstance(entry, dict) else {}
     for key in order:
@@ -182,6 +182,10 @@ def canonical(entry, order):
         elif isinstance(value, str) and not value.strip():
             continue
         out[key] = value
+    if keep_unknown:
+        for key, value in source.items():
+            if key not in order and value is not None:
+                out[key] = value
     return out
 
 
@@ -196,7 +200,7 @@ def read_counter(path, source, key):
     return value
 
 
-# 校验并规范化需求、Bug 或 Quick 条目；传入 warnings 时枚举外状态与未定义字段降级告警，否则枚举外状态直接报错。
+# 校验并规范化需求、Bug 或 Quick 条目；结构与类型错误直接报错，已有条目的枚举外状态与未定义字段记入告警并保留原值以兼容旧账本。
 # 参数 path 为账本路径，source 为顶层映射，key 为列表键，order 为字段顺序，warnings 为可选告警列表；返回规范化条目列表。
 def read_entries(path, source, key, order, warnings=None):
     raw = source.get(key)
@@ -218,14 +222,12 @@ def read_entries(path, source, key, order, warnings=None):
             if not isinstance(value, str) or not value.strip():
                 raise StoryError(f"{where} 的 {field} 必须是字符串且不能全为空白，收到 {value!r}")
         label = f"id={item['id']}" if "id" in order else f"第 {position} 项"
-        if item["status"] not in STATUSES:
-            if warnings is None:
-                raise StoryError(f"{where} 的 status 必须是 {' / '.join(STATUSES)} 之一，收到 {item['status']!r}")
+        if item["status"] not in STATUSES and warnings is not None:
             warnings.append(f"{path} 的 {key} {label} 的 status 不在枚举内，收到 {item['status']!r}")
         if warnings is not None:
             unknown = [k for k in item if k not in order]
             if unknown:
-                warnings.append(f"{path} 的 {key} {label} 包含未定义字段 {', '.join(map(str, unknown))}（写回时将丢弃）")
+                warnings.append(f"{path} 的 {key} {label} 包含未定义字段 {', '.join(map(str, unknown))}（修改该条目时将丢弃）")
 
         for field in order:
             value = item.get(field)
@@ -243,7 +245,7 @@ def read_entries(path, source, key, order, warnings=None):
                 raise StoryError(f"{where} 的 {field} 只能包含整数编号")
             if field == "keywords" and any(not isinstance(v, str) or not v.strip() for v in value):
                 raise StoryError(f"{where} 的 keywords 只能包含非空白字符串")
-        entries.append(canonical(item, order))
+        entries.append(canonical(item, order, keep_unknown=True))
     return entries
 
 
@@ -662,8 +664,9 @@ def cmd_next_id(root, args):
     if status not in STATUSES:
         raise StoryError(f"status 必须是 {' / '.join(STATUSES)} 之一，收到 {status!r}")
     path = root / STORY_DIR / slug / "index.yaml"
+    warnings = []
     with file_lock(path):
-        ledger = load_ledger(root, slug)[2]
+        ledger = load_ledger(root, slug, warnings)[2]
         new_id = ledger[args.kind] + 1
         file = args.file.replace("\\", "/").replace("{id}", str(new_id)) if args.file else None
         if args.kind == "bug":
@@ -679,6 +682,8 @@ def cmd_next_id(root, args):
         ledger[args.kind] = new_id
         save_ledger(path, ledger)
     print(f"{args.kind} {new_id} {slug} {status}" + (f" {file}" if file else ""))
+    for warning in warnings:
+        print(f"! {warning}")
 
 
 # 更新正式需求、Bug 或 Quick 条目的状态、keywords 与 Review 路径；Quick 可通过 --create 新增。
@@ -705,8 +710,9 @@ def cmd_set_status(root, args):
 
     slug = check_slug(args.slug)
     path = root / STORY_DIR / slug / "index.yaml"
+    warnings = []
     with file_lock(path):
-        _, exists, ledger = load_ledger(root, slug)
+        _, exists, ledger = load_ledger(root, slug, warnings)
         if not exists:
             raise StoryError(f"{path} 不存在，请先用 next-id 建立条目")
         is_bug = args.kind == "bug"
@@ -740,6 +746,8 @@ def cmd_set_status(root, args):
         final = entries[index]
         label = f"bug{args.id}" if is_bug else str(args.id)
         print(f"{slug}/{label} {final['status']}")
+    for warning in warnings:
+        print(f"! {warning}")
 
 
 # 更新或新增 Quick 条目；Quick 只有 title 与 status，新增时状态缺省为 进行中。
@@ -751,24 +759,31 @@ def set_quick_status(root, args, has_extra):
         raise StoryError("kind quick 需要 --title")
     milestone = resolve_milestone(root, args.milestone)
     path = root / STORY_DIR / QUICK_DIR / milestone / "index.yaml"
+    warnings = []
     with file_lock(path):
-        items = load_quick(root, milestone)[1]
-        item = next((entry for entry in items if entry["title"] == args.title), None)
+        items = load_quick(root, milestone, warnings)[1]
+        index = next((i for i, entry in enumerate(items) if entry["title"] == args.title), None)
         if args.create:
-            if item is not None:
+            if index is not None:
                 raise StoryError(f"{path} 中已有标题为 {args.title!r} 的 Quick 条目")
             item = {"title": args.title}
             items.append(item)
-        elif item is None:
+            index = len(items) - 1
+        elif index is None:
             raise StoryError(f"{path} 中没有标题为 {args.title!r} 的 Quick 条目")
         elif not args.status:
             raise StoryError("kind quick 需要 --status")
+        else:
+            item = dict(items[index])
         target = args.status or DEFAULT_STATUS
         if target not in STATUSES:
             raise StoryError(f"status 必须是 {' / '.join(STATUSES)} 之一，收到 {target!r}")
         item["status"] = target
+        items[index] = canonical(item, ("title", "status"))
         write_yaml(path, {"items": items})
-        print(f"quick {args.title} {item['status']}")
+        print(f"quick {args.title} {items[index]['status']}")
+    for warning in warnings:
+        print(f"! {warning}")
 
 
 # ── CLI 解析与入口 ────────────────────────────────────────────────────────────

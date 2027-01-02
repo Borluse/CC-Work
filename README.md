@@ -7,7 +7,7 @@
 | Skill | 说明 | 运行依赖 |
 |-------|------|----------|
 | [story](#story) | 围绕 `.agent` 文档开展设计、实现与 Review，附带账本与正文检索 CLI 脚本 | Python 3.9+、PyYAML |
-| [story-rsi](#story-rsi) | 以 `.agent` 文档为工作记忆的 RSI 文档驱动开发工作流（统一 3 态、缺口驱动主循环、先广后深探索与隔离验证） | Python 3.9+、PyYAML |
+| [story-rsi](#story-rsi) | 以 `.agent` 文档为持续校准工作记忆的开发工作流（统一 3 态、自主实证探索、授权内实现自证与隔离验证） | Python 3.9+、PyYAML |
 | [pie-log](#pie-log) | 检索 UE 日志（PIE 日志或指定日志文件）的方法与单遍概览脚本 | Python 3.9+（定向检索可配合 `rg`） |
 | [portal](#portal) | 通过相对路径调用工程内 `PHEditorPortal` CLI 访问运行中的 UE 编辑器 | 目标 UE 工程内置 `PHEditorPortal` |
 
