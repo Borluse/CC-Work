@@ -5,6 +5,7 @@
 ```text
 .agent/
 ├── milestones.yaml
+├── facts.md
 └── story/
     ├── quick/
     │   └── <milestone>/
@@ -104,7 +105,17 @@ Review 期间不改状态，用 `--review-kind` 和 `--review-path` 登记报告
 
 ### Bug 文档
 
-简明记录三部分：**现象**、**实证根因**（写清触发条件与因果链）与**修复及证据**。若暴露出跨同主题需求点的隐性约束，同步回写到所属主题 `总览.md` 的「共同约束」。
+简明记录三部分：**现象**、**实证根因**（写清触发条件与因果链）与**修复及证据**。若暴露出跨同主题需求点的隐性约束，同步回写到所属主题 `总览.md` 的「共同约束」；若属跨主题项目级硬约束，提议写入 `.agent/facts.md`。
+
+### 跨主题因果记忆（`.agent/facts.md`）
+
+单文件维护（不拆多文件），按**技术机制域**用二级标题分组（如 `## 网络与复制`、`## 伤害与阵营`、`## 位移与击退`），禁止按业务故事分组。每条为顶层无序列表项（`- ` 开头，1–2 行因果块），硬上限 **40 条**（`story_rsi.py init` 自动计数并在超限时告警）：
+
+```markdown
+## 伤害与阵营
+
+- **提审版数组 ApplyDamage 静默丢友伤**：怪物共 TeamID=999，对同阵营小怪结算须开 `bCanHitTeammate=true` 并走单体 `FPHGameplayProcessorUtil::ApplyDamage`（数组版在提审版跳过同队伤害）。`[PHGameplayProcessorUtil.cpp:573-617]`
+```
 
 ## Review 报告
 

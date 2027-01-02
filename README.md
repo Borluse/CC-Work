@@ -7,7 +7,7 @@
 | Skill | 说明 | 运行依赖 |
 |-------|------|----------|
 | [story](#story) | 围绕 `.agent` 文档开展设计、实现与 Review，附带账本与正文检索 CLI 脚本 | Python 3.9+、PyYAML |
-| [story-rsi](#story-rsi) | 以 `.agent` 文档为持续校准工作记忆的开发工作流（统一 3 态、自主实证探索、授权内实现自证与隔离验证） | Python 3.9+、PyYAML |
+| [story-rsi](#story-rsi) | 以 `.agent` 文档与跨主题因果记忆 `.agent/facts.md` 为核心的 RSI 开发工作流（统一 3 态、自主实证探索、第一性原理对抗自进化与隔离验证） | Python 3.9+、PyYAML |
 | [pie-log](#pie-log) | 检索 UE 日志（PIE 日志或指定日志文件）的方法与单遍概览脚本 | Python 3.9+（定向检索可配合 `rg`） |
 | [portal](#portal) | 通过相对路径调用工程内 `PHEditorPortal` CLI 访问运行中的 UE 编辑器 | 目标 UE 工程内置 `PHEditorPortal` |
 
@@ -76,7 +76,7 @@ python -m unittest discover -s skills/story/scripts -p "test_*.py"
 
 ### story-rsi
 
-借鉴 RSIAgent 思想重构的文档驱动开发工作流，仅在显式点名 `@story-rsi` 或说「使用 story-rsi」时启用。去掉跨需求 `library/` 与过程状态机，正式需求、Bug、Quick 统一采用 `进行中 / 已完成 / 阻塞` 三个结果态，围绕四类缺口驱动探索、文档调和、实现采证与隔离验证。
+借鉴 RSIAgent 思想重构的文档驱动开发工作流，仅在显式点名 `@story-rsi` 或说「使用 story-rsi」时启用。采用统一 3 态（`进行中 / 已完成 / 阻塞`，兼容旧账本写入），以单文件 `.agent/facts.md`（40 条硬上限告警）沉淀跨主题因果记忆，并结合设计/实现双端隔离对抗自进化推进开发。
 
 - 依赖：Python 3.9+、`PyYAML`（`pip install pyyaml`）
 - 账本与检索脚本：

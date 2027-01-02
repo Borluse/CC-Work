@@ -26,9 +26,11 @@ except ImportError:
 STATUSES = ["进行中", "已完成", "阻塞"]
 DEFAULT_STATUS = "进行中"
 
-# `.agent` 相对路径常量与保留目录名。
+# `.agent` 相对路径常量、保留目录名与 facts.md 条目硬上限。
 QUICK_DIR = "quick"
 MILESTONES_PATH = ".agent/milestones.yaml"
+FACTS_PATH = ".agent/facts.md"
+FACTS_LIMIT = 40
 STORY_DIR = ".agent/story"
 
 # 单文件排他写锁的等待上限与轮询间隔（秒）。
@@ -470,19 +472,39 @@ def search_docs(agent, tokens, slug=None, milestone=None):
 # ── 子命令 ────────────────────────────────────────────────────────────────────
 
 
-# 定位工作环境、当前里程碑与主题列表；传入 slug 时输出该主题条目的完整字段，缺失只告警不代建。
+# 统计 `.agent/facts.md` 中的顶层因果条目数（`- ` 开头且非空行）；文件不存在返回 None，读取失败记入告警。
+# 参数 root 为项目根路径，warnings 为告警列表；返回条目数或 None。
+def count_facts(root, warnings):
+    path = root / FACTS_PATH
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        warnings.append(f"无法读取 {FACTS_PATH}: {error}")
+        return None
+    return sum(1 for line in text.splitlines() if line.startswith("- ") and line[2:].strip())
+
+
+# 定位工作环境、当前里程碑、主题列表与 facts.md 条目状态；传入 slug 时输出该主题条目的完整字段，缺失只告警不代建。
 # 参数 root 为项目根路径，args 为命令行参数对象。
 def cmd_init(root, args):
     agent_exists = (root / ".agent").is_dir()
     ms_exists, current, milestones = load_milestones(root)
     slugs = list_slugs(root)
     warnings = []
+    facts_count = count_facts(root, warnings)
 
     print(f"cwd {root.as_posix()}")
     print(f"agent {'yes' if agent_exists else 'no'}")
     print(f"current {current or '-'}")
     print("milestones " + (" ".join(f"{name}({created or '-'})" for name, created in milestones.items()) or "-"))
     print("topics " + (" ".join(slugs) or "-"))
+    print(f"facts {'-' if facts_count is None else f'yes ({facts_count}条)'}")
+    if facts_count is not None and facts_count > FACTS_LIMIT:
+        warnings.append(
+            f"{FACTS_PATH} 已有 {facts_count} 条（超出 {FACTS_LIMIT} 条上限），新增前须先合并、淘汰失效线索或下沉到代码/AGENTS.md"
+        )
 
     if current:
         try:

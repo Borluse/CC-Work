@@ -735,6 +735,49 @@ class FindTests(StoryRsiTestCase):
         self.assertIn("story/主题A/a.md", self.ok("find", "环绕飞行"))
 
 
+class FactsTests(StoryRsiTestCase):
+    """跨主题因果记忆 `.agent/facts.md` 的 init 曝光与 40 条硬上限告警。"""
+
+    def test_init_reports_absent_and_counted_facts(self):
+        self.setup_milestone()
+        self.assertIn("facts -", self.ok("init"))
+        self.write(
+            ".agent/facts.md",
+            "## 伤害与阵营\n\n"
+            "- **条目一**：内容说明\n"
+            "  - 缩进子行不单独计入\n"
+            "-   \n"
+            "## 网络与复制\n"
+            "- **条目二**：内容说明\n",
+        )
+        out = self.ok("init")
+        self.assertIn("facts yes (2条)", out)
+        self.assertNotIn("超出", out)
+
+    def test_init_warns_when_facts_exceed_limit(self):
+        self.setup_milestone()
+        lines = ["## 通用"] + [f"- **约束{i}**：说明" for i in range(1, story_rsi.FACTS_LIMIT + 2)]
+        self.write(".agent/facts.md", "\n".join(lines) + "\n")
+        out = self.ok("init")
+        self.assertIn(f"facts yes ({story_rsi.FACTS_LIMIT + 1}条)", out)
+        self.assertIn(f"超出 {story_rsi.FACTS_LIMIT} 条上限", out)
+
+    def test_unreadable_facts_warns_without_crashing_init(self):
+        self.setup_milestone()
+        self.write(".agent/facts.md", "- **条目一**：说明\n")
+        original_read = Path.read_text
+
+        def flaky_read(path_self, *args, **kwargs):
+            if path_self.name == "facts.md":
+                raise PermissionError("locked")
+            return original_read(path_self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", flaky_read):
+            out = self.ok("init")
+        self.assertIn("facts -", out)
+        self.assertIn("无法读取 .agent/facts.md", out)
+
+
 class LockTests(StoryRsiTestCase):
     """写锁：同一文件互斥、不同文件互不阻塞、并发写不丢更新。"""
 
