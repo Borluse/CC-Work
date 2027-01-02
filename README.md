@@ -7,7 +7,7 @@
 | Skill | 说明 | 运行依赖 |
 |-------|------|----------|
 | [story](#story) | 围绕 `.agent` 文档开展设计、实现与 Review，附带账本与正文检索 CLI 脚本 | Python 3.9+、PyYAML |
-| [pie-log](#pie-log) | 检索 UE 日志（PIE 日志或指定日志文件）的方法与概览压规模脚本 | Bash、awk（gawk）、ripgrep（`rg`） |
+| [pie-log](#pie-log) | 检索 UE 日志（PIE 日志或指定日志文件）的方法与单遍概览脚本 | Python 3.9+（定向检索可配合 `rg`） |
 | [portal](#portal) | 通过相对路径调用工程内 `PHEditorPortal` CLI 访问运行中的 UE 编辑器 | 目标 UE 工程内置 `PHEditorPortal` |
 
 ## 安装
@@ -37,7 +37,9 @@ skills/
 │       └── test_story.py  # 单元测试
 ├── pie-log/
 │   ├── SKILL.md           # UE 日志行型、检索流程、噪声判据与 ensure 结构说明
-│   └── pie-log-digest.sh  # 单遍扫描日志概览脚本
+│   └── scripts/
+│       ├── pie_log_digest.py      # 单遍流式扫描日志概览 CLI 脚本（纯标准库）
+│       └── test_pie_log_digest.py # 单元测试
 └── portal/
     └── SKILL.md           # PHEditorPortal CLI 发现、调用与排障约定
 ```
@@ -67,10 +69,19 @@ python -m unittest discover -s skills/story/scripts -p "test_*.py"
 
 ### pie-log
 
-面向大体积 UE / PIE 日志的检索技能（默认设置 `disable-model-invocation: true`，由子代理显式加载）。先用 `pie-log-digest.sh` 单遍扫描输出约 60 行概览（类别直方图、源文件直方图、归一化错误签名、多行块与异常标记），再定向检索关键行。
+面向大体积 UE / PIE 日志的检索技能（默认设置 `disable-model-invocation: true`，按需显式加载）。先用纯标准库 Python 脚本 `pie_log_digest.py` 单遍流式扫描输出约 60 行概览（类别直方图、源文件直方图、归一化报错签名、多行块、洪峰时段与异常标记），再定向检索关键行。
+
+- 依赖：Python 3.9+（零第三方依赖；后续定向过滤可配合 `rg`）
+- 概览脚本：
 
 ```bash
-bash skills/pie-log/pie-log-digest.sh <日志文件> [topN，默认 8]
+python skills/pie-log/scripts/pie_log_digest.py <日志文件> [topN，默认 8]
+```
+
+运行单元测试：
+
+```bash
+python -m unittest discover -s skills/pie-log/scripts -p "test_*.py"
 ```
 
 ---
