@@ -7,6 +7,7 @@
 | Skill | 说明 | 运行依赖 |
 |-------|------|----------|
 | [story](#story) | 围绕 `.agent` 文档开展设计、实现与 Review，附带账本与正文检索 CLI 脚本 | Python 3.9+、PyYAML |
+| [story-rsi](#story-rsi) | 以 `.agent` 文档为工作记忆的 RSI 文档驱动开发工作流（统一 3 态、缺口驱动主循环、先广后深探索与隔离验证） | Python 3.9+、PyYAML |
 | [pie-log](#pie-log) | 检索 UE 日志（PIE 日志或指定日志文件）的方法与单遍概览脚本 | Python 3.9+（定向检索可配合 `rg`） |
 | [portal](#portal) | 通过相对路径调用工程内 `PHEditorPortal` CLI 访问运行中的 UE 编辑器 | 目标 UE 工程内置 `PHEditorPortal` |
 
@@ -21,7 +22,7 @@ npx skills add Borluse/CC-Work --all
 # 全局安装全部技能（对所有项目生效）
 npx skills add Borluse/CC-Work --all -g
 
-# 仅安装单个技能（story / pie-log / portal），加 -g 为全局安装
+# 仅安装单个技能（story / story-rsi / pie-log / portal），加 -g 为全局安装
 npx skills add Borluse/CC-Work --skill story -g
 ```
 
@@ -35,6 +36,12 @@ skills/
 │   └── scripts/
 │       ├── story.py       # 账本与正文检索 CLI 脚本
 │       └── test_story.py  # 单元测试
+├── story-rsi/
+│   ├── SKILL.md           # 缺口驱动主循环、文档调和与不变量定义
+│   ├── convention.md      # .agent 目录、统一 3 态账本、需求点文档骨架与 Review 格式约定
+│   └── scripts/
+│       ├── story_rsi.py       # 精简 3 态账本与正文检索 CLI 脚本
+│       └── test_story_rsi.py  # 单元测试
 ├── pie-log/
 │   ├── SKILL.md           # UE 日志行型、检索流程、噪声判据与 ensure 结构说明
 │   └── scripts/
@@ -63,6 +70,27 @@ python skills/story/scripts/story.py --cwd "<项目根绝对路径>" <命令>
 
 ```bash
 python -m unittest discover -s skills/story/scripts -p "test_*.py"
+```
+
+---
+
+### story-rsi
+
+借鉴 RSIAgent 思想重构的文档驱动开发工作流，仅在显式点名 `@story-rsi` 或说「使用 story-rsi」时启用。去掉跨需求 `library/` 与过程状态机，正式需求、Bug、Quick 统一采用 `进行中 / 已完成 / 阻塞` 三个结果态，围绕四类缺口驱动探索、文档调和、实现采证与隔离验证。
+
+- 依赖：Python 3.9+、`PyYAML`（`pip install pyyaml`）
+- 账本与检索脚本：
+
+```bash
+python skills/story-rsi/scripts/story_rsi.py --cwd "<项目根绝对路径>" <命令>
+```
+
+常用子命令（参数见 `<命令> --help`）：`init`、`search`、`find`、`status`、`milestone`、`next-id`、`set-status`。
+
+运行单元测试：
+
+```bash
+python -m unittest discover -s skills/story-rsi/scripts -p "test_*.py"
 ```
 
 ---
