@@ -1,90 +1,59 @@
-# CC-Work
+# Story
 
-Claude Code 插件市场仓库，收录面向游戏开发与工作流的插件与 Agent。
-
-通过 `.claude-plugin/marketplace.json` 注册并分发。
-
-## 插件一览
-
-| 插件 | 版本 | 类别 | 说明 |
-|------|------|------|------|
-| [story-lite](#story-lite-v028) | 0.2.8 | 工作流 | 轻量需求文档同步维护与 HTML 工具生成 |
-| [git-plugin](#git-plugin-v114) | 1.1.4 | 开发工具 | Git 提交、README、版本号 |
-| [p4-plugin](#p4-plugin-v113) | 1.1.3 | 开发工具 | P4 pending CL 代码审查 |
-| [obsidian-plugin](#obsidian-plugin-v100) | 1.0.0 | 开发工具 | Obsidian vault 管理与文档生成 |
-
----
-
-### story-lite (v0.2.8)
-
-轻量需求文档维护。Agent 干活时同步更新需求 / 设计 / Review 文档，设计前检索 library，完成后可沉淀可复用知识；附带需求转单文件 HTML 工具能力。需显式点名使用（如 `@story-lite`）。
-
-**Skills**
-
-| Skill | 说明 |
-|-------|------|
-| `story-lite` | 轻量工作流：总览规划 → 逐点设计 → 实现（文档同步）→ Review → 总结 |
-| `story-lite-learn` | 提炼可复用方法论指引（厚度受限），经确认后写入 library |
-| `story-lite-wiki` | 从需求文档生成或迭代团队 Wiki（export 导出 / tdd 按需求点讨论方案） |
-| `story-show` | 将需求转换为静态说明页或可修改参数的交互式 HTML 测试工具 |
-
----
-
-### git-plugin (v1.1.4)
-
-Git 与仓库元信息工具。
-
-**Skills**
-
-| Skill | 说明 |
-|-------|------|
-| `git-commit` | 根据差异生成提交信息并提交 |
-| `readme-update` | 按项目结构生成 / 更新 README |
-| `update-version` | 更新插件版本号，同步 README，可选提交推送 |
-
----
-
-### p4-plugin (v1.1.3)
-
-Perforce 工具。
-
-**Skills**
-
-| Skill | 说明 |
-|-------|------|
-| `p4-review-cl` | 审查 P4 pending changelist |
-
----
-
-### obsidian-plugin (v1.0.0)
-
-Obsidian vault 管理与技术文档生成。
-
-**Skills**
-
-| Skill | 说明 |
-|-------|------|
-| `obsidian` | 通过 obsidian-cli 搜索 / 创建 / 移动 / 删除笔记 |
-| `docgen` | 从代码生成符合 Obsidian 规范的技术文档 |
-
----
+围绕 `.agent` 文档开展设计、实现与 Review 的通用 Agent Skill，附带 `.agent` 账本与正文检索命令行脚本。
 
 ## 目录结构
 
+```text
+skills/
+└── story/
+    ├── SKILL.md           # 工作流与不变量定义
+    ├── convention.md      # .agent 目录、YAML 账本、状态枚举与 Review 格式约定
+    └── scripts/
+        ├── story.py       # 命令行入口
+        ├── story_core.py  # 账本与正文检索核心实现
+        └── test_story.py  # 单元测试
 ```
-.claude-plugin/
-  marketplace.json          # 市场注册
-plugins/
-  story-lite/               # 轻量文档同步
-    skills/
-  git-plugin/
-    skills/
-  p4-plugin/
-    skills/
-  obsidian-plugin/
-    skills/
-```
+
+## 运行依赖
+
+- Python 3.9+
+- PyYAML（`pip install pyyaml`）
 
 ## 使用方式
 
-本仓库作为 Claude Code 插件市场源，通过 `marketplace.json` 注册后安装对应插件即可。
+### 1. 安装 Skill
+
+通过 `npx skills` 安装：
+
+```bash
+# 安装到当前项目
+npx skills add Borluse/CC-Work --skill story
+
+# 全局安装（对所有项目生效）
+npx skills add Borluse/CC-Work --skill story -g
+```
+
+该技能不会根据普通对话自动触发，仅在显式点名 `@story` 或说「使用 story」时启用。
+
+### 2. 账本与检索脚本
+
+```bash
+python skills/story/scripts/story.py --cwd "<项目根绝对路径>" <命令>
+```
+
+常用子命令（详细参数见 `<命令> --help`）：
+
+- `init [slug]`：定位环境、主题与当前 milestone；传入 slug 时输出该主题条目完整字段
+- `search <词...>`：按标题与 `keywords` 检索正式主题账本
+- `find <词...>`：在 `.agent` 的 Markdown 正文中检索片段
+- `status`：按状态分组汇总需求点与 Bug 进度
+- `milestone create|use <名称>`：创建或切换 milestone
+- `next-id <slug> requirement|bug <标题>`：从账本计数器取号并追加条目
+- `set-status`：更新条目状态、`keywords`、Review 路径，解除阻塞或新增 Quick
+
+### 3. 运行测试
+
+```bash
+python -m unittest discover -s skills/story/scripts -p "test_*.py"
+```

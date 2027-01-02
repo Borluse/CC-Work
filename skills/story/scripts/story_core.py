@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""story-lite-new 的核心实现。
+"""story 的核心实现。
 
 把 `.agent` 账本里判断成分最低的机械操作固化为命令：定位、检索、汇总、
 milestone 创建与切换、取号、状态流转，以及正文检索。格式以同级 `convention.md` 为准；
 实现只做机械写入，不替代 Skill 的设计、决策与 Review 判断。
 
-命令行入口是 `story.py`，MCP 服务是 `story_mcp.py`，两者都调用这里的 `main` 与各命令函数。
+命令行入口是 `story.py`，调用这里的 `main` 与各命令函数。
 输出是精简纯文本；出错时向 stderr 写 `error: 原因` 并以退出码 1 结束，且不修改任何文件。
 """
 
@@ -618,7 +618,7 @@ SNIPPET_LIMIT = 120
 # 标题行：一到六级井号、空格，然后是标题正文。
 HEADING = re.compile(r"^(#{1,6})\s+(\S.*)$")
 
-# 真实路径 -> DocIndex。服务常驻时复用，避免每次查询重读 4 MB 量级的正文。
+# 真实路径 -> DocIndex。同一进程内复用，避免重复读取未改动的正文。
 _INDEX_CACHE = {}
 
 
@@ -1123,7 +1123,7 @@ class _Parser(argparse.ArgumentParser):
 
 def build_parser():
     """构建命令行解析器；子命令解析器沿用 _Parser。"""
-    parser = _Parser(prog="story.py", description="story-lite-new 账本脚本")
+    parser = _Parser(prog="story.py", description="story 账本脚本")
     parser.add_argument("--cwd", help="工作目录，默认当前目录；.agent 固定在其根部")
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -1,9 +1,9 @@
 ---
-name: story-lite-new
-description: "围绕 .agent 文档开展设计、实现和 Review；仅当用户显式点名 @story-lite-new、plugin://story-lite-new 或说『使用 Story-lite-new』时启用。"
+name: story
+description: "围绕 .agent 文档开展设计、实现和 Review；仅当用户显式点名 @story 或说『使用 story』时启用。"
 ---
 
-# Story-lite-new
+# Story
 
 「不变量」跨场景生效，其余约定在对应场景下生效。目录、命名、YAML 格式、状态枚举及 Review 报告格式以同目录的 `convention.md` 为准。
 
@@ -31,21 +31,21 @@ description: "围绕 .agent 文档开展设计、实现和 Review；仅当用户
 
 ## 文档定位与操作
 
-每次调用 `story` MCP 工具都显式传入 `project`：当前项目根绝对路径，或已从工具说明核对路径的 `STORY_ROOTS` 别名。服务工作目录和默认别名可能指向其他项目。
+账本与正文检索统一通过命令行脚本执行：`python "<Skill 目录>/scripts/story.py" --cwd "<项目根绝对路径>" <命令>`（`<Skill 目录>` 为本文件所在目录，需要 Python 3.9+ 和 PyYAML；缺少 PyYAML 时先 `pip install pyyaml`，仍无法运行再告知用户）。各命令参数用 `<命令> --help` 查看。
 
 阅读、解释或排查代码也要先查 `.agent`，避免把行为当作意图。用 `search` 查账本标题和 `keywords`，用 `find` 查正文，并查阅 `library/`。命中主题先读 `总览.md`，再读相关需求点和 Bug 文档。未命中时说明结论仅基于代码；文档与代码冲突时，先判断是文档过期还是代码缺陷，再修正对应一方。
 
 只读工作不写文档、不必确认归属。改文件前用 `init` 查当前 milestone，确认主题和 milestone；主题不明时询问，同一会话沿用已确认主题直到用户切换话题。给 `init` 传入 slug 可列出该主题的需求点和 Bug。
 
-有专用工具的操作必须使用服务，参数以工具声明为准：
+有对应子命令的操作必须使用脚本，不手工改写对应账本字段：
 
-- `status` 汇总进度和阻塞；`milestone` 创建或切换里程碑。
-- `next-id` 取号并登记需求点或 Bug，`file` 中的 `{id}` 自动替换为新编号。
-- `set-status` 更新状态、关键词和 Review 路径，也可解除阻塞或新建 Quick。创建或恢复结果不确定时先用 `status` 核对，不盲目重试。
+- `init [slug]` 定位环境、主题与当前 milestone；给出 slug 时列出该主题条目完整字段。
+- `search <词...>` 检索账本标题与 `keywords`；`find <词...>` 检索 `.agent` 正文。
+- `status` 汇总进度和阻塞；`milestone create|use <名称>` 创建或切换里程碑。
+- `next-id <slug> requirement|bug <标题>` 取号并登记需求点或 Bug，`--file` 中的 `{id}` 自动替换为新编号。
+- `set-status` 更新状态、关键词和 Review 路径，`--restore` 解除阻塞，`--kind quick --create` 新建 Quick。创建或恢复结果不确定时先用 `status` 核对，不盲目重试。
 
-服务未覆盖的操作按 `convention.md` 直接读写，包括 Markdown 全文（`find` 只返回片段）、账本的 `continues`、`continued_by` 及已有条目的 `title`、`file`、`milestone`。手改账本后用 `status` 检查对应主题；Quick 指定 `kind=quick` 和对应 milestone。
-
-服务故障不等于未覆盖。告知用户，不用文件操作替代已有工具；获准继续后用 `python "<Skill 目录>/scripts/story.py" --cwd "<项目根绝对路径>" <命令>` 兜底（Python 3.9+ 和 PyYAML）。
+脚本未覆盖的操作按 `convention.md` 直接读写，包括 Markdown 全文（`find` 只返回片段）、账本的 `continues`、`continued_by` 及已有条目的 `title`、`file`、`milestone`。手改账本后用 `status` 检查对应主题；Quick 指定 `--kind quick` 和对应 `--milestone`。脚本故障时告知用户，不自行用文件操作替代已有子命令。
 
 ## 任务分类
 

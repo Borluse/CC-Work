@@ -5,13 +5,11 @@
 
 import contextlib
 import io
-import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -20,7 +18,6 @@ import yaml
 
 import story
 import story_core
-import story_mcp
 
 
 class StoryTestCase(unittest.TestCase):
@@ -710,7 +707,7 @@ class FindTests(StoryTestCase):
             else:
                 link.unlink()
 
-    # 两个项目交替调用同一服务时，命中应使用相同的相对路径，并复用已读正文。
+    # 两个项目指向同一真实 .agent 时，命中应使用相同的相对路径，并在进程内复用已读正文。
     def test_shared_agent_uses_one_index_and_relative_paths(self):
         self.write(".agent/library/a.md", "共享正文")
         other = self.path("other")
@@ -718,7 +715,11 @@ class FindTests(StoryTestCase):
         with self.directory_link(other / ".agent", self.path(".agent")), \
                 mock.patch.object(story_core, "load_record", wraps=story_core.load_record) as load:
             for project in (self.root, other, self.root):
-                result = story_mcp.run_tool("find", {"project": str(project), "query": "共享正文"})
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = story.main(["--cwd", str(project), "find", "共享正文"])
+                self.assertEqual(code, 0, err.getvalue())
+                result = out.getvalue()
                 self.assertIn("library/a.md 1", result)
                 self.assertIn("1: 共享正文", result)
             self.assertEqual(load.call_count, 1)
@@ -809,104 +810,6 @@ class LockTests(StoryTestCase):
         self.assertEqual(data["requirement"], 7)
         self.assertEqual(len(data["items"]), 7)
         self.assertEqual(sorted(item["id"] for item in data["items"]), list(range(1, 8)))
-
-
-class IdleWatchdogTests(unittest.TestCase):
-    """空闲退出：超时后进程自行结束，持续有消息时保持存活。"""
-
-    def start(self, timeout):
-        env = dict(os.environ)
-        env["STORY_IDLE_TIMEOUT"] = str(timeout)
-        script = str(Path(story_core.__file__).parent / "story_mcp.py")
-        proc = subprocess.Popen([sys.executable, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1, env=env)
-        self.addCleanup(self.stop, proc)
-        return proc
-
-    @staticmethod
-    def stop(proc):
-        """结束仍在运行的服务，避免测试后留下子进程。"""
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=10)
-
-    def test_exits_after_idle_timeout(self):
-        proc = self.start(0.6)
-        self.assertEqual(proc.wait(timeout=15), 0)
-
-    def test_stays_alive_while_receiving_messages(self):
-        proc = self.start(0.8)
-        for _ in range(5):
-            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n")
-            proc.stdin.flush()
-            proc.stdout.readline()
-            time.sleep(0.3)
-        self.assertIsNone(proc.poll(), "持续有消息时不应退出")
-
-
-# MCP 公开的重试说明必须区分直接赋值与会消费既有状态的操作。
-class RetryTests(StoryTestCase):
-    # 同一请求重复执行，普通赋值成功，重复创建和恢复均明确失败。
-    def test_set_status_retry_contract(self):
-        tools = story_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
-        description = next(tool["description"] for tool in tools if tool["name"] == "set-status")
-        for term in ("restore", "create", "核对"):
-            self.assertIn(term, description)
-
-        # 通过真实的参数转换和账本操作检查工具说明对应的行为。
-        self.setup_milestone()
-        self.ok("next-id", "主题A", "requirement", "标题")
-        args = {"project": str(self.root), "kind": "requirement", "slug": "主题A", "id": 1}
-        for _ in range(2):
-            story_mcp.run_tool("set-status", dict(args, status="阻塞"))
-        quick = {"project": str(self.root), "kind": "quick", "title": "任务", "create": True}
-        for request in (dict(args, restore=True), quick):
-            story_mcp.run_tool("set-status", request)
-            with self.assertRaises(story_mcp.ToolError):
-                story_mcp.run_tool("set-status", request)
-
-
-class ResolveProjectTests(unittest.TestCase):
-    """project 解析：省略时的定位顺序、别名解析和报错内容。"""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
-        self.project = self.base / "项目"
-        (self.project / ".agent").mkdir(parents=True)
-
-    def resolve(self, roots, name=None, cwd=None):
-        """在指定 STORY_ROOTS 与工作目录下解析 project。"""
-        with mock.patch.dict(os.environ, {"STORY_ROOTS": json.dumps(roots)}), \
-                mock.patch.object(story_mcp.os, "getcwd", return_value=str(cwd or self.base)):
-            return story_mcp.resolve_project(name)
-
-    def test_alias_resolves_to_configured_path(self):
-        self.assertEqual(self.resolve({"cc": str(self.project)}, name="cc"), self.project)
-
-    def test_working_directory_wins_when_it_has_agent(self):
-        other = self.base / "另一个"
-        (other / ".agent").mkdir(parents=True)
-        self.assertEqual(self.resolve({"cc": str(other)}, cwd=self.project), self.project)
-
-    def test_single_alias_is_used_when_working_directory_has_no_agent(self):
-        self.assertEqual(self.resolve({"cc": str(self.project)}), self.project)
-
-    def test_error_lists_each_alias_with_its_path(self):
-        trunk = self.base / "trunk"
-        roots = {"cc": str(self.project), "trunk": str(trunk)}
-        with self.assertRaises(story_mcp.ToolError) as caught:
-            self.resolve(roots)
-        message = str(caught.exception)
-        self.assertIn("请用 project 指定项目根绝对路径", message)
-        self.assertIn(f"cc → {self.project}", message)
-        self.assertIn(f"trunk → {trunk}", message)
-
-    def test_project_schema_lists_aliases(self):
-        with mock.patch.dict(os.environ, {"STORY_ROOTS": json.dumps({"cc": str(self.project)})}):
-            description = story_mcp.project_schema()["description"]
-        self.assertIn(f"cc → {self.project}", description)
 
 
 if __name__ == "__main__":
