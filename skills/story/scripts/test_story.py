@@ -17,7 +17,6 @@ from unittest import mock
 import yaml
 
 import story
-import story_core
 
 
 class StoryTestCase(unittest.TestCase):
@@ -210,6 +209,7 @@ class SetStatusTests(StoryTestCase):
         self.ok("set-status", "--kind", "bug", "--slug", "主题A", "--id", "1", "--status", "已修复")
         self.assertEqual(self.entry("bugs")["status"], "已修复")
         self.fail("set-status", "--kind", "bug", "--slug", "主题A", "--id", "1", "--status", "阻塞")
+        self.fail("set-status", "--kind", "bug", "--slug", "主题A", "--id", "1", "--restore")
         self.fail("set-status", "--kind", "bug", "--slug", "主题A", "--id", "1", "--keywords", "a")
 
     def test_argument_validation(self):
@@ -276,15 +276,20 @@ class InitDetailsTests(StoryTestCase):
         self.ok("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "1", "--keywords", "词一,词二",
                 "--review-kind", "code", "--review-path", "切片1/review/r.md")
         self.ok("next-id", "主题A", "requirement", "无文档")
+        self.ok("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "2", "--status", "已确认")
+        self.ok("set-status", "--kind", "requirement", "--slug", "主题A", "--id", "2", "--status", "阻塞")
         self.ok("next-id", "主题A", "bug", "缺陷", "--req", "1", "--file", "切片1/bug/Bug{id}_缺陷.md")
         data = self.doc(self.ledger_path())
         data["items"][0]["continued_by"] = [2]
         data["items"][1]["continues"] = [1]
         self.write(self.ledger_path(), yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
         lines = self.ok("init", "主题A").splitlines()
-        self.assertIn("1 有文档 待设计 file=切片1/需求1_有文档.md keywords=词一,词二 continued_by=2 code_review=切片1/review/r.md", lines)
-        self.assertIn("2 无文档 待设计 continues=1", lines)
-        self.assertIn("bug1 缺陷 已确认 req=1 file=切片1/bug/Bug1_缺陷.md", lines)
+        self.assertIn(
+            "1 有文档 待设计 milestone=切片1 file=切片1/需求1_有文档.md keywords=词一,词二 continued_by=2 code_review=切片1/review/r.md",
+            lines,
+        )
+        self.assertIn("2 无文档 阻塞 milestone=切片1 continues=1 prior_status=已确认", lines)
+        self.assertIn("bug1 缺陷 已确认 milestone=切片1 req=1 file=切片1/bug/Bug1_缺陷.md", lines)
 
 
 class AgentDirGuardTests(StoryTestCase):
@@ -336,8 +341,12 @@ class ReadOnlyCommandTests(StoryTestCase):
 
     def test_status_quick_and_missing_current(self):
         self.assertEqual(self.ok("status", "--kind", "quick").strip(), "无条目")
+        self.fail("status", "--kind", "quick", "--milestone", "../bad")
         (self.root / ".agent/milestones.yaml").unlink()
         self.fail("status", "--kind", "quick")
+        out = self.ok("status", "--kind", "all")
+        self.assertIn("缓存优化/1 磁盘缓存策略", out)
+        self.assertIn("! 跳过 Quick 汇总", out)
 
     def test_init_reports_environment_and_topic(self):
         out = self.ok("init", "缓存优化")
@@ -356,6 +365,10 @@ class ReadOnlyCommandTests(StoryTestCase):
         self.assertIn("! 缺少 .agent/milestones.yaml", self.ok("init"))
         self.setup_milestone()
         self.assertIn("! 没有正式主题 不存在", self.ok("init", "不存在"))
+        self.write(".agent/milestones.yaml", "current: ../bad\nmilestones:\n  切片1:\n    created: 2026-08-05\n")
+        out = self.ok("init")
+        self.assertIn("必须是单个非空路径段", out)
+        self.assertIn("不在 milestones 中", out)
 
 
 class SearchRankingTests(StoryTestCase):
@@ -532,13 +545,22 @@ class LedgerValidationTests(StoryTestCase):
     # Bug 使用自己的状态枚举，布尔值不能冒充需求编号。
     def test_invalid_bug_fields_block_allocation(self):
         self.setup_milestone()
-        for field, value in (("req", True), ("req", "1"), ("status", "设计中"), ("prior_status", ["实现中"])):
+        for field, value in (("req", True), ("req", "1"), ("status", "设计中")):
             with self.subTest(field=field, value=value):
                 bug = {"id": 1, "title": "缺陷", "milestone": "切片1", "status": "已确认"}
                 bug[field] = value
                 before = self.ledger(yaml.safe_dump({"bug": 1, "bugs": [bug]}, allow_unicode=True), header="")
                 self.assertIn(field, self.fail("next-id", "主题A", "bug", "另一个缺陷"))
                 self.assertEqual(self.text(self.ledger_path()), before)
+
+    # 手改账本拼错字段名时，读命令应给出未定义字段告警。
+    def test_unknown_keys_warn_on_read(self):
+        self.setup_milestone()
+        entry = {"id": 1, "title": "拼错字段", "milestone": "切片1", "status": "已确认", "continue": [2]}
+        self.ledger(yaml.safe_dump({"items": [entry]}, allow_unicode=True))
+        out = self.ok("status")
+        self.assertIn("拼错字段", out)
+        self.assertIn("未定义字段 continue", out)
 
     # 已损坏的 Quick 条目不能在追加任务时被静默改写；正文空白仍拒绝读取。
     def test_invalid_quick_fields_block_creation(self):
@@ -605,7 +627,7 @@ class IoAndUsageTests(StoryTestCase):
 
     def test_replace_failure_cleans_temp_file(self):
         self.setup_milestone()
-        with mock.patch.object(story_core.os, "replace", side_effect=PermissionError("locked")):
+        with mock.patch.object(story.os, "replace", side_effect=PermissionError("locked")):
             self.assertIn("无法写入", self.fail("next-id", "主题A", "requirement", "标题"))
         self.assertEqual(list(self.root.rglob("*.tmp")), [])
         self.assertFalse(self.path(self.ledger_path()).exists())
@@ -632,13 +654,7 @@ class ReservedNameTests(StoryTestCase):
 
 
 class FindTests(StoryTestCase):
-    """正文检索：定位、权重、过滤与索引失效。"""
-
-    def setUp(self):
-        super().setUp()
-        # 索引缓存在模块级，用例之间必须清掉，否则会读到上一个用例留下的行缓存。
-        story_core._INDEX_CACHE.clear()
-        self.addCleanup(story_core._INDEX_CACHE.clear)
+    """正文检索：定位、权重、过滤与容错。"""
 
     def test_reports_relative_path_heading_and_line(self):
         self.write(".agent/library/清单.md", "# 顶层\n\n## 小节\n环绕飞行说明\n")
@@ -659,18 +675,21 @@ class FindTests(StoryTestCase):
         self.assertEqual(out.count(": 环绕飞行\n"), 2)
         self.assertIn("! 共 3 个文件命中，仅显示前 2 个", out)
 
-    def test_no_hit_and_empty_tokens(self):
-        self.write(".agent/library/a.md", "# 标题\n正文\n")
+    def test_no_hit_empty_tokens_and_generic_words_allowed(self):
+        self.write(".agent/library/a.md", "# 标题\nreview 与 quick 说明\n")
         self.assertEqual(self.ok("find", "不存在的词").strip(), "无命中")
         self.assertIn("没有有效词元", self.fail("find", "a"))
+        self.assertIn("library/a.md", self.ok("find", "review"))
+        self.assertIn("library/a.md", self.ok("find", "quick"))
 
     def test_requires_agent_directory(self):
         self.write(".agent/library/a.md", "# 标题\n环绕飞行\n")
         shutil.rmtree(self.path(".agent"))
         self.assertIn("不存在，无法检索文档", self.fail("find", "环绕飞行"))
 
-    def test_filters_by_slug_and_milestone(self):
+    def test_filters_by_slug_and_milestone_without_false_match(self):
         self.write(".agent/story/主题A/切片1/需求1_x.md", "# 需求\n环绕飞行\n")
+        self.write(".agent/story/切片1/切片2/需求1_z.md", "# 需求\n环绕飞行\n")
         self.write(".agent/story/主题B/切片1/需求1_y.md", "# 需求\n环绕飞行\n")
         by_slug = self.ok("find", "环绕飞行", "--slug", "主题A")
         self.assertIn("主题A", by_slug)
@@ -678,75 +697,21 @@ class FindTests(StoryTestCase):
         by_milestone = self.ok("find", "环绕飞行", "--milestone", "切片1")
         self.assertIn("主题A", by_milestone)
         self.assertIn("主题B", by_milestone)
-
-    def test_index_picks_up_changed_files(self):
-        self.write(".agent/library/a.md", "# 标题\n旧内容\n")
-        self.assertEqual(self.ok("find", "新的内容很长").strip(), "无命中")
-        self.write(".agent/library/a.md", "# 标题\n新的内容很长\n")
-        self.assertIn("新的内容很长", self.ok("find", "新的内容很长"))
+        self.assertNotIn("切片2", by_milestone)
 
     def test_walk_skips_git_and_pycache(self):
         self.write(".agent/.git/x.md", "# 标题\n环绕飞行\n")
         self.write(".agent/__pycache__/y.md", "# 标题\n环绕飞行\n")
         self.write(".agent/library/keep.md", "# 标题\n环绕飞行\n")
-        files = story_core.walk_md(str(self.path(".agent")))
+        files = story.walk_md(str(self.path(".agent")))
         self.assertEqual([Path(item).name for item in files], ["keep.md"])
 
-    # 在临时目录内创建指向 target 的目录链接 link，退出时只移除链接本身。
-    @contextlib.contextmanager
-    def directory_link(self, link, target):
-        if os.name == "nt":
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
-        else:
-            link.symlink_to(target, target_is_directory=True)
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                os.rmdir(link)
-            else:
-                link.unlink()
-
-    # 两个项目指向同一真实 .agent 时，命中应使用相同的相对路径，并在进程内复用已读正文。
-    def test_shared_agent_uses_one_index_and_relative_paths(self):
-        self.write(".agent/library/a.md", "共享正文")
-        other = self.path("other")
-        other.mkdir()
-        with self.directory_link(other / ".agent", self.path(".agent")), \
-                mock.patch.object(story_core, "load_record", wraps=story_core.load_record) as load:
-            for project in (self.root, other, self.root):
-                out, err = io.StringIO(), io.StringIO()
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = story.main(["--cwd", str(project), "find", "共享正文"])
-                self.assertEqual(code, 0, err.getvalue())
-                result = out.getvalue()
-                self.assertIn("library/a.md 1", result)
-                self.assertIn("1: 共享正文", result)
-            self.assertEqual(load.call_count, 1)
-
-    # 时间和大小相同，只有目录链接的真实目标变化时也必须刷新。
-    def test_retargeted_directory_invalidates_equal_metadata(self):
-        link = self.path(".agent/library")
-        for target, content in (("first", "旧内容"), ("second", "新内容")):
-            self.write(target + "/a.md", content)
-            os.utime(self.path(target + "/a.md"), (1700000000, 1700000000))
-            with self.directory_link(link, self.path(target)):
-                result = self.ok("find", "内容")
-                self.assertIn("library/a.md 1", result)
-                self.assertIn(content, result)
-                self.assertEqual(result.count("内容"), 1)
-
-    # 刷新失败只提示跳过，不返回旧记录；下一次检索可以恢复。
-    def test_failed_refresh_excludes_old_text_and_recovers(self):
-        self.write(".agent/library/a.md", "旧内容")
-        self.assertIn("旧内容", self.ok("find", "内容"))
-        self.write(".agent/library/a.md", "刚写入的新内容")
-        with mock.patch.object(story_core, "load_record", return_value=None):
+    def test_unreadable_file_is_skipped_with_warning(self):
+        self.write(".agent/library/a.md", "内容")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("locked")):
             result = self.ok("find", "内容")
             self.assertIn("无命中", result)
             self.assertIn("跳过 1 个", result)
-            self.assertNotIn("旧内容", result)
-        self.assertIn("刚写入的新内容", self.ok("find", "内容"))
 
     @unittest.skipUnless(os.name == "nt", "目录联接只在 Windows 上创建")
     def test_junction_loop_does_not_recurse(self):
@@ -758,7 +723,7 @@ class FindTests(StoryTestCase):
             self.skipTest("无法创建目录联接")
         # junction 要用 rmdir 移除：rmtree 会递归删掉它指向的内容。
         self.addCleanup(os.rmdir, link)
-        files = story_core.walk_md(str(self.path(".agent")))
+        files = story.walk_md(str(self.path(".agent")))
         self.assertEqual([Path(item).name for item in files], ["a.md"])
         self.assertIn("library/a.md", self.ok("find", "环绕飞行"))
 
@@ -773,16 +738,16 @@ class LockTests(StoryTestCase):
 
     def test_same_file_lock_times_out_with_error(self):
         path = self.lock_ledger()
-        original = story_core.LOCK_TIMEOUT_SECONDS
-        story_core.LOCK_TIMEOUT_SECONDS = 0.2
-        self.addCleanup(setattr, story_core, "LOCK_TIMEOUT_SECONDS", original)
-        with story_core.file_lock(path):
-            with self.assertRaises(story_core.StoryError):
-                with story_core.file_lock(path):
+        original = story.LOCK_TIMEOUT_SECONDS
+        story.LOCK_TIMEOUT_SECONDS = 0.2
+        self.addCleanup(setattr, story, "LOCK_TIMEOUT_SECONDS", original)
+        with story.file_lock(path):
+            with self.assertRaises(story.StoryError):
+                with story.file_lock(path):
                     pass
 
     def test_different_files_do_not_block_each_other(self):
-        with story_core.file_lock(self.lock_ledger()):
+        with story.file_lock(self.lock_ledger()):
             self.ok("milestone", "create", "切片1")
             out = self.ok("next-id", "主题B", "requirement", "并发")
         self.assertIn("requirement 1 主题B", out)
@@ -790,13 +755,13 @@ class LockTests(StoryTestCase):
     def test_concurrent_processes_keep_all_updates(self):
         self.setup_milestone()
         self.ok("next-id", "主题A", "requirement", "起始")
-        scripts = str(Path(story_core.__file__).parent)
+        scripts = str(Path(story.__file__).parent)
         program = (
             "import sys\n"
             f"sys.path.insert(0, {scripts!r})\n"
-            "import story_core\n"
+            "import story\n"
             "for index in range(3):\n"
-            "    story_core.main(['--cwd', sys.argv[1], 'next-id', '主题A', 'requirement', '并发'])\n"
+            "    story.main(['--cwd', sys.argv[1], 'next-id', '主题A', 'requirement', '并发'])\n"
         )
         workers = [
             subprocess.Popen([sys.executable, "-c", program, str(self.root)],

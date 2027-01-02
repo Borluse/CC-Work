@@ -33,8 +33,7 @@ skills/
 │   ├── SKILL.md           # 工作流与不变量定义
 │   ├── convention.md      # .agent 目录、YAML 账本、状态枚举与 Review 格式约定
 │   └── scripts/
-│       ├── story.py       # 命令行入口
-│       ├── story_core.py  # 账本与正文检索核心实现
+│       ├── story.py       # 账本与正文检索 CLI 脚本
 │       └── test_story.py  # 单元测试
 ├── pie-log/
 │   ├── SKILL.md           # UE 日志行型、检索流程、噪声判据与 ensure 结构说明
