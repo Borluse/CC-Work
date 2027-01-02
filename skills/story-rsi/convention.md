@@ -109,12 +109,12 @@ Review 期间不改状态，用 `--review-kind` 和 `--review-path` 登记报告
 
 ### 跨主题因果记忆（`.agent/facts.md`）
 
-单文件维护（不拆多文件），按**技术机制域**用二级标题分组（如 `## 网络与复制`、`## 伤害与阵营`、`## 位移与击退`），禁止按业务故事分组。每条为顶层无序列表项（`- ` 开头，1–2 行因果块），硬上限 **40 条**（`story_rsi.py init` 自动计数并在超限时告警）：
+单文件维护（不拆多文件），按**技术机制域**用二级标题分组（如 `## 网络与复制`、`## 伤害与阵营`、`## 位移与击退`），禁止按业务故事分组。每条为顶层无序列表项（`- ` 开头，**单行 ≤ 60 字**，不列参数清单、不复述实现细节），单次最多提议 3 条，总硬上限 **40 条**（`story_rsi.py init` 自动计数并在超限时告警）：
 
 ```markdown
 ## 伤害与阵营
 
-- **提审版数组 ApplyDamage 静默丢友伤**：怪物共 TeamID=999，对同阵营小怪结算须开 `bCanHitTeammate=true` 并走单体 `FPHGameplayProcessorUtil::ApplyDamage`（数组版在提审版跳过同队伤害）。`[PHGameplayProcessorUtil.cpp:573-617]`
+- **同阵营友伤**：数组 `ApplyDamage` 提审版静默丢友伤，打同队小怪须开 `bCanHitTeammate` 并走单体版（仅 DS）。`[PHGameplayProcessorUtil.cpp:573]`
 ```
 
 ## Review 报告
